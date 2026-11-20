@@ -348,7 +348,7 @@ func TestImportListSkipsPresentFilms(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "(1968) Faces - 2h10.mkv"), nil, 0o644)
 
-	r, err := c.ImportList("https://letterboxd.com/u/list/cassavetes/", parent)
+	r, err := c.ImportList(context.Background(), "https://letterboxd.com/u/list/cassavetes/", parent)
 	if err != nil {
 		t.Fatal(err)
 	}

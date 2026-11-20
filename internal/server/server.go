@@ -63,6 +63,7 @@ import (
 
 	"github.com/abroudoux/todown/internal/core"
 	"github.com/abroudoux/todown/internal/letterboxd"
+	"github.com/abroudoux/todown/internal/lists"
 	"github.com/abroudoux/todown/internal/paths"
 	"github.com/abroudoux/todown/internal/setup"
 )
@@ -116,8 +117,14 @@ type Server struct {
 	// Logf receives the host's log lines.
 	Logf func(format string, args ...any)
 
-	install func(ctx context.Context, progress func(tool string, done, total int64)) error // test seam
+	// Test seams.
+	install         func(ctx context.Context, progress func(tool string, done, total int64)) error
+	importList      func(ctx context.Context, link, parent string) (lists.Report, error)
+	busy            func() bool
+	shutdownTimeout time.Duration // requests still answered after that are cancelled
+	drainTimeout    time.Duration // then wait that long for them and the imports
 
+	work     sync.WaitGroup // requests being answered and list imports
 	token    string
 	port     int
 	lastSeen atomic.Int64 // unix nanoseconds of the last request
@@ -148,6 +155,18 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 	if s.install == nil {
 		s.install = setup.InstallMissing
+	}
+	if s.importList == nil {
+		s.importList = c.ImportList
+	}
+	if s.busy == nil {
+		s.busy = c.Busy
+	}
+	if s.shutdownTimeout <= 0 {
+		s.shutdownTimeout = 5 * time.Second
+	}
+	if s.drainTimeout <= 0 {
+		s.drainTimeout = 15 * time.Second
 	}
 
 	if err := os.MkdirAll(paths.StateDir(), 0o755); err != nil {
@@ -182,13 +201,19 @@ func (s *Server) Serve(ctx context.Context) error {
 	s.port = ln.Addr().(*net.TCPAddr).Port
 	s.lastSeen.Store(time.Now().UnixNano())
 
-	hs := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
+	// Requests and the imports they start run under workCtx: cancelled when
+	// the host stops, so none still uses the engine once Serve returns.
+	workCtx, stopWork := context.WithCancel(context.Background())
+	defer stopWork()
+	hs := &http.Server{Handler: s.handler(workCtx), ReadHeaderTimeout: 10 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return workCtx }}
 	srvErr := make(chan error, 1)
 	go func() { srvErr <- hs.Serve(ln) }()
 	if err := writeInfo(Info{Port: s.port, Token: s.token, PID: os.Getpid()}); err != nil {
 		hs.Close()
 		return err
 	}
+	info := Info{Port: s.port, Token: s.token, PID: os.Getpid()}
 	defer removeInfo(s.token)
 	s.Logf("hôte prêt sur 127.0.0.1:%d (pid %d)", s.port, os.Getpid())
 
@@ -219,14 +244,30 @@ loop:
 				s.Logf("plus rien en cours ni aucun client depuis %s, arrêt", s.IdleAfter)
 				break loop
 			}
+			// serve.json removed by someone: without it no client finds us.
+			if i, err := ReadInfo(); err != nil || i != info {
+				if err := writeInfo(info); err == nil {
+					s.Logf("serve.json réécrit")
+				}
+			}
 		}
 	}
-	// Stop answering first, then the host loop (an mkv being made is put
-	// back in the queue by Run).
-	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Stop answering first (requests in flight get shutdownTimeout to end),
+	// then cancel what still runs: requests, list imports and the host loop
+	// (an mkv being made is put back in the queue by Run). Serve returns
+	// once they are over, so the caller may close the engine.
+	shutCtx, cancel := context.WithTimeout(context.Background(), s.shutdownTimeout)
 	defer cancel()
 	hs.Shutdown(shutCtx)
+	stopWork()
 	stopRun()
+	drained := make(chan struct{})
+	go func() { s.work.Wait(); close(drained) }()
+	select {
+	case <-drained:
+	case <-time.After(s.drainTimeout):
+		s.Logf("des requêtes ou imports ne se sont pas arrêtés en %s, arrêt quand même", s.drainTimeout)
+	}
 	if err := <-runErr; result == nil {
 		result = err
 	}
@@ -242,7 +283,7 @@ func (s *Server) idle() bool {
 	if time.Since(time.Unix(0, s.lastSeen.Load())) < s.IdleAfter {
 		return false
 	}
-	return !s.Core.Busy()
+	return !s.busy()
 }
 
 func writeInfo(i Info) error {
@@ -269,9 +310,9 @@ func removeInfo(token string) {
 }
 
 // handler checks the Host and the token of every request, then routes it.
-func (s *Server) handler() http.Handler {
+func (s *Server) handler(workCtx context.Context) http.Handler {
 	mux := http.NewServeMux()
-	s.routes(mux)
+	s.routes(mux, workCtx)
 	want := []byte("Bearer " + s.token)
 	port := strconv.Itoa(s.port)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -283,6 +324,8 @@ func (s *Server) handler() http.Handler {
 			fail(w, http.StatusUnauthorized, errors.New("jeton absent ou invalide"))
 			return
 		}
+		s.work.Add(1)
+		defer s.work.Done()
 		s.inFlight.Add(1)
 		s.lastSeen.Store(time.Now().UnixNano())
 		defer func() {
@@ -330,7 +373,7 @@ type (
 
 var okResp = map[string]bool{"ok": true}
 
-func (s *Server) routes(mux *http.ServeMux) {
+func (s *Server) routes(mux *http.ServeMux, workCtx context.Context) {
 	c := s.Core
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, fmt.Errorf("commande inconnue: %s", strings.TrimPrefix(r.URL.Path, "/")))
@@ -365,22 +408,31 @@ func (s *Server) routes(mux *http.ServeMux) {
 		return okResp, nil
 	})
 	handle(mux, "POST /delete-many", func(in hashesReq) (any, error) { return c.Delete(in.Hashes...), nil })
-	handle(mux, "POST /list-import", func(in importReq) (any, error) {
+	mux.HandleFunc("POST /list-import", func(w http.ResponseWriter, r *http.Request) {
+		var in importReq
+		if !decode(w, r, &in) {
+			return
+		}
 		if _, err := letterboxd.NormalizeListURL(in.Link); err != nil {
-			return nil, err
+			answer(w, nil, err)
+			return
 		}
 		s.imports.Add(1)
 		if in.Wait {
 			defer s.imports.Add(-1)
-			return c.ImportList(in.Link, in.Parent)
+			rep, err := s.importList(r.Context(), in.Link, in.Parent)
+			answer(w, rep, err)
+			return
 		}
+		s.work.Add(1) // the request holds work: not zero here
 		go func() {
+			defer s.work.Done()
 			defer s.imports.Add(-1)
-			if _, err := c.ImportList(in.Link, in.Parent); err != nil {
+			if _, err := s.importList(workCtx, in.Link, in.Parent); err != nil {
 				s.Logf("import de %s: %v", in.Link, err)
 			}
 		}()
-		return okResp, nil
+		reply(w, okResp)
 	})
 	filmsDir := func(in dirReq) (any, error) {
 		if in.Dir != "" {
@@ -461,15 +513,25 @@ func (s *Server) handleInstall(w http.ResponseWriter, r *http.Request) {
 func handle[In any](mux *http.ServeMux, pattern string, fn func(In) (any, error)) {
 	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		var in In
-		if r.Body != nil {
-			if err := json.NewDecoder(r.Body).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
-				fail(w, http.StatusBadRequest, fmt.Errorf("requête illisible: %w", err))
-				return
-			}
+		if !decode(w, r, &in) {
+			return
 		}
 		out, err := fn(in)
 		answer(w, out, err)
 	})
+}
+
+// decode reads the (optional) JSON body into in; it answers 400 and
+// returns false when it is unreadable.
+func decode(w http.ResponseWriter, r *http.Request, in any) bool {
+	if r.Body == nil {
+		return true
+	}
+	if err := json.NewDecoder(r.Body).Decode(in); err != nil && !errors.Is(err, io.EOF) {
+		fail(w, http.StatusBadRequest, fmt.Errorf("requête illisible: %w", err))
+		return false
+	}
+	return true
 }
 
 func answer(w http.ResponseWriter, out any, err error) {

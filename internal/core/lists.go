@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -62,7 +63,7 @@ const lookupWorkers = 4
 
 // lookupAll looks the films up concurrently and returns the results in the
 // order of the list.
-func (c *Core) lookupAll(api *yts.Client, items []letterboxd.ListItem, dir string) []found {
+func (c *Core) lookupAll(ctx context.Context, api *yts.Client, items []letterboxd.ListItem, dir string) []found {
 	out := make([]found, len(items))
 	sem := make(chan struct{}, lookupWorkers)
 	var wg sync.WaitGroup
@@ -71,6 +72,9 @@ func (c *Core) lookupAll(api *yts.Client, items []letterboxd.ListItem, dir strin
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
+			if ctx.Err() != nil {
+				return // stopping: the caller drops the results
+			}
 			out[i] = c.lookupFilm(api, it, dir)
 		}()
 	}
@@ -121,7 +125,10 @@ func (c *Core) lookupFilm(api *yts.Client, it letterboxd.ListItem, dir string) f
 // <parent>/<list name> (parent "" = where the list was last imported, else
 // the films folder). Films that cannot be downloaded are recorded as
 // missing; the report is saved for the app and notified.
-func (c *Core) ImportList(link, parent string) (lists.Report, error) {
+//
+// ctx stops it between films (the host is stopping): the films already
+// started stay queued, and the previous missing films of the list are kept.
+func (c *Core) ImportList(ctx context.Context, link, parent string) (lists.Report, error) {
 	u, err := letterboxd.NormalizeListURL(link)
 	if err != nil {
 		return lists.Report{}, err
@@ -167,7 +174,11 @@ func (c *Core) ImportList(link, parent string) (lists.Report, error) {
 		missing = append(missing, lists.Missing{Slug: it.Slug, Name: name, List: lb.Name, URL: u, Reason: reason, When: time.Now()})
 		c.logf("  · %s: %s", name, reason)
 	}
-	for _, res := range c.lookupAll(api, lb.Items, r.Dir) {
+	looked := c.lookupAll(ctx, api, lb.Items, r.Dir)
+	if err := ctx.Err(); err != nil {
+		return r, interrupted(err)
+	}
+	for _, res := range looked {
 		switch {
 		case res.present:
 			r.Present++
@@ -185,6 +196,9 @@ func (c *Core) ImportList(link, parent string) (lists.Report, error) {
 	free := paths.FreeBytes(r.Dir)
 	left, mkv := c.committedOn(r.Dir)
 	for _, cand := range todo {
+		if err := ctx.Err(); err != nil {
+			return r, interrupted(err)
+		}
 		need := left + cand.t.SizeBytes + max(mkv, cand.t.SizeBytes)
 		if free >= 0 && free-need < c.minFree {
 			miss(cand.item, cand.name, fmt.Sprintf("pas assez de place sur le disque de destination (%d Go libres)", free>>30))
@@ -204,6 +218,13 @@ func (c *Core) ImportList(link, parent string) (lists.Report, error) {
 	saveReport(r, u, missing)
 	c.Notify("todown: "+lb.Name, fmt.Sprintf("%d film(s) lancé(s), %d déjà là, %d introuvable(s)", r.Started, r.Present, r.Missing))
 	return r, nil
+}
+
+// interrupted ends an import stopped by its context: it is no longer
+// running, and nothing else of the list's record changes.
+func interrupted(err error) error {
+	_ = lists.Update(func(s *lists.Store) error { s.Importing = ""; return nil })
+	return fmt.Errorf("import interrompu: %w", err)
 }
 
 // saveReport records the outcome of an import of the list u and replaces

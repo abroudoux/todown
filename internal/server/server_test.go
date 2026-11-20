@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/abroudoux/todown/internal/engine"
 	"github.com/abroudoux/todown/internal/engine/enginetest"
 	"github.com/abroudoux/todown/internal/jobs"
+	"github.com/abroudoux/todown/internal/lists"
 )
 
 // isolate points every todown folder to temp folders, so the tests never
@@ -218,9 +220,11 @@ func TestOnlyOneServer(t *testing.T) {
 
 func TestServerStopsWhenIdle(t *testing.T) {
 	isolate(t)
-	jobs.SetPaused(true) // keeps the busy film from asking the OS to stay awake
-	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Source: "magnet:?xt=urn:btih:aaaa", DownloadDir: t.TempDir()})
-	r := start(t, &Server{Core: newCore(t, enginetest.New()), IdleAfter: 150 * time.Millisecond, CheckEvery: 10 * time.Millisecond})
+	var busy atomic.Bool // core.Busy is tested in core; here, what the host does with it
+	busy.Store(true)
+	s := &Server{Core: newCore(t, enginetest.New()), IdleAfter: 150 * time.Millisecond, CheckEvery: 10 * time.Millisecond}
+	s.busy = busy.Load
+	r := start(t, s)
 
 	select {
 	case err := <-r.done:
@@ -228,9 +232,8 @@ func TestServerStopsWhenIdle(t *testing.T) {
 	case <-time.After(400 * time.Millisecond):
 	}
 
-	if code, _ := r.call(t, "POST", "delete-many", map[string]any{"hashes": []string{"aaaa"}}); code != http.StatusOK {
-		t.Fatalf("delete-many: %d", code)
-	}
+	r.call(t, "GET", "ping", nil) // the app is open…
+	busy.Store(false)             // …and nothing is in progress any more
 	// Plus rien en cours, mais l'app est ouverte : ses ping gardent l'hôte.
 	for range 20 {
 		r.call(t, "GET", "ping", nil)
@@ -356,4 +359,60 @@ func TestSetupInstallStreamsProgress(t *testing.T) {
 	if _, body := r.call(t, "GET", "setup/state", nil); !strings.Contains(string(body), `"opensubtitles":"missing"`) {
 		t.Fatalf("setup/state = %s", body)
 	}
+}
+
+// Arrêté par un signal, l'hôte attend que les imports et les requêtes en
+// cours se terminent (après leur avoir demandé de s'arrêter) avant de
+// rendre la main : l'appelant ferme ensuite le moteur.
+func TestServeWaitsForImportsBeforeReturning(t *testing.T) {
+	isolate(t)
+	s := &Server{Core: newCore(t, enginetest.New())}
+	s.shutdownTimeout = 50 * time.Millisecond
+	var ended atomic.Int32
+	started := make(chan struct{}, 2)
+	s.importList = func(ctx context.Context, link, parent string) (lists.Report, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		time.Sleep(200 * time.Millisecond) // finishes the film being added
+		ended.Add(1)
+		return lists.Report{}, ctx.Err()
+	}
+	r := start(t, s)
+	link := map[string]any{"link": "https://letterboxd.com/u/list/x/"}
+	if code, body := r.call(t, "POST", "list-import", link); code != 200 {
+		t.Fatalf("list-import = %d %s", code, body)
+	}
+	go func() { // its answer does not matter: the host stops meanwhile
+		req, _ := http.NewRequest("POST", r.url("list-import"), strings.NewReader(`{"link":"https://letterboxd.com/u/list/x/","wait":true}`))
+		req.Header.Set("Authorization", "Bearer "+r.info.Token)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-started
+	<-started
+
+	r.stop()
+	if err := <-r.done; err != nil {
+		t.Fatal(err)
+	}
+	r.done <- nil
+	if n := ended.Load(); n != 2 {
+		t.Fatalf("Serve a rendu la main avec %d import(s) encore en cours", 2-n)
+	}
+}
+
+func TestServeRewritesMissingInfo(t *testing.T) {
+	isolate(t)
+	r := start(t, &Server{Core: newCore(t, enginetest.New()), CheckEvery: 10 * time.Millisecond})
+	os.Remove(InfoPath())
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if info, err := ReadInfo(); err == nil {
+			if info != r.info {
+				t.Fatalf("serve.json réécrit autrement: %+v", info)
+			}
+			return
+		}
+	}
+	t.Fatal("serve.json disparu jamais réécrit")
 }

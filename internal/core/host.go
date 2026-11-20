@@ -3,6 +3,7 @@ package core
 import (
 	"time"
 
+	"github.com/abroudoux/todown/internal/engine"
 	"github.com/abroudoux/todown/internal/jobs"
 )
 
@@ -25,14 +26,21 @@ func (c *Core) RecoverInterrupted() (int, error) {
 }
 
 // Busy reports whether a followed film still needs the host: being
-// downloaded, converted or removed. A film waiting for the subtitle quota
-// and a film left to Transmission (see transmissionHint) do not count: the
-// host may stop meanwhile.
+// downloaded, converted or removed. These do not count, so the host may
+// stop meanwhile:
+//   - a film waiting for the subtitle quota;
+//   - a film left to Transmission (see transmissionHint);
+//   - a film paused by the user (its pause is kept by the engine), and,
+//     while everything is paused, any film not downloaded yet.
+//
+// Only a downloaded film waiting for its mkv keeps the host during a
+// global pause.
 func (c *Core) Busy() bool {
 	list, err := jobs.List()
 	if err != nil {
 		return true // unreadable queue: better stay
 	}
+	paused := jobs.Paused()
 	now := time.Now()
 	for _, j := range list {
 		switch j.State {
@@ -40,6 +48,16 @@ func (c *Core) Busy() bool {
 			return true
 		case jobs.Pending:
 			if now.Before(j.RetryAt) || (j.Source == "" && j.Error == transmissionHint) {
+				continue
+			}
+			if c.eng == nil {
+				return true
+			}
+			t, err := c.eng.Get(j.Hash)
+			switch {
+			case err == nil && t.State == engine.Done:
+				return true // to convert
+			case err == nil && t.State == engine.Paused, paused:
 				continue
 			}
 			return true
