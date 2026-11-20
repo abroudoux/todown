@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <title>todown</title>
+</head>
+<body>
+  <main id="app" aria-live="polite">
+    <ol class="steps" id="steps" aria-label="Étapes">
+      <li></li><li></li><li></li><li></li>
+    </ol>
+
+    <!-- Chargement : le temps de joindre l'hôte todown. -->
+    <section id="loading" class="screen">
+      <div class="body center">
+        <p class="muted" id="loading-text">Démarrage de todown…</p>
+        <p class="error" id="loading-error" hidden></p>
+        <button type="button" class="btn" id="loading-retry" hidden>Réessayer</button>
+      </div>
+    </section>
+
+    <!-- 1. Outils -->
+    <section id="tools" class="screen" hidden>
+      <div class="body">
+        <h1>Outils</h1>
+        <p class="muted">todown a besoin de ces outils pour assembler les films et leurs sous-titres.</p>
+        <ul class="group" id="tools-list"></ul>
+        <div id="tools-progress" class="progress" hidden>
+          <div class="bar"><div class="fill" id="tools-progress-fill"></div></div>
+          <p class="muted small" id="tools-progress-text"></p>
+        </div>
+        <p class="notice" id="tools-message" hidden></p>
+        <p class="error" id="tools-error" hidden>
+          <span id="tools-error-text"></span> — <button type="button" class="link" id="tools-retry">Réessayer</button>
+        </p>
+      </div>
+      <footer>
+        <button type="button" class="btn" id="tools-recheck" hidden>Réessayer</button>
+        <button type="button" class="btn" id="tools-install" hidden>Installer</button>
+        <button type="button" class="btn primary" id="tools-next" disabled>Continuer</button>
+      </footer>
+    </section>
+
+    <!-- 2. Dossier des films -->
+    <section id="folder" class="screen" hidden>
+      <div class="body">
+        <h1>Dossier des films</h1>
+        <p class="muted">Les films téléchargés seront rangés ici. Tu pourras le changer plus tard dans les Réglages.</p>
+        <div class="group row-field">
+          <span class="path" id="folder-path" title=""></span>
+          <button type="button" class="btn" id="folder-choose">Choisir…</button>
+        </div>
+        <p class="error" id="folder-error" hidden></p>
+      </div>
+      <footer>
+        <button type="button" class="btn" id="folder-back">Retour</button>
+        <button type="button" class="btn primary" id="folder-next">Continuer</button>
+      </footer>
+    </section>
+
+    <!-- 3. Compte OpenSubtitles -->
+    <section id="account" class="screen" hidden>
+      <form class="body" id="account-form" autocomplete="off">
+        <h1>Compte OpenSubtitles</h1>
+        <p class="muted">Gratuit. Il sert à télécharger les sous-titres FR et EN (20 par jour avec un compte, 5 sans).
+          <a href="#" id="account-signup">Créer un compte</a></p>
+        <p class="notice ok" id="account-configured" hidden>Un compte est déjà enregistré.</p>
+        <div class="group fields">
+          <label>Identifiant (pas l'email)
+            <input type="text" id="account-user" autocapitalize="off" spellcheck="false" />
+          </label>
+          <label>Mot de passe
+            <input type="password" id="account-pass" />
+          </label>
+        </div>
+        <p class="error" id="account-error" hidden></p>
+      </form>
+      <footer>
+        <button type="button" class="btn" id="account-skip">Passer (à configurer plus tard dans les Réglages)</button>
+        <button type="submit" form="account-form" class="btn primary" id="account-next">Vérifier et continuer</button>
+      </footer>
+    </section>
+
+    <!-- 4. C'est prêt -->
+    <section id="ready" class="screen" hidden>
+      <div class="body center">
+        <div class="check" aria-hidden="true">✓</div>
+        <h1>C'est prêt</h1>
+        <p class="muted">Colle un lien Letterboxd, film ou liste, et todown s'occupe du reste.</p>
+        <p class="error" id="ready-error" hidden></p>
+      </div>
+      <footer>
+        <button type="button" class="btn primary" id="ready-start">Commencer</button>
+      </footer>
+    </section>
+
+    <!-- Après l'accueil : la fenêtre principale viendra dans une prochaine tâche. -->
+    <section id="home" class="screen" hidden>
+      <div class="body center">
+        <h1>todown</h1>
+        <p class="muted">La configuration est terminée. La fenêtre principale arrive dans une prochaine version.</p>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/onboarding.ts"></script>
+</body>
+</html>

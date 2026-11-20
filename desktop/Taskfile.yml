@@ -1,0 +1,88 @@
+# Build of the desktop app (wails3 build / wails3 package / wails3 dev).
+# The app is a client of the todown host: the todown CLI is built too and
+# shipped next to the app (Contents/MacOS/todown in the .app on macOS,
+# todown.exe next to todown-desktop.exe on Windows, same folder on Linux).
+version: '3'
+
+vars:
+  APP_NAME: todown-desktop
+  BIN_DIR: build/bin
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+  EXE: '{{if eq OS "windows"}}.exe{{end}}'
+  # Production flags, or debug ones with DEV=true.
+  BUILD_FLAGS: '{{if eq .DEV "true"}}-buildvcs=false -gcflags=all="-l"{{else}}-tags production -trimpath -buildvcs=false -ldflags="-w -s"{{end}}'
+
+env:
+  CGO_ENABLED: '1'
+  # macOS: same minimum as Info.plist (also silences the linker warnings).
+  MACOSX_DEPLOYMENT_TARGET: '{{if eq OS "darwin"}}12.0{{end}}'
+  CGO_CFLAGS: '{{if eq OS "darwin"}}-mmacosx-version-min=12.0{{end}}'
+  CGO_LDFLAGS: '{{if eq OS "darwin"}}-mmacosx-version-min=12.0{{end}}'
+
+tasks:
+  frontend:deps:
+    dir: frontend
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+    cmds:
+      - npm ci
+
+  bindings:
+    sources: ['*.go', go.mod, go.sum]
+    generates: ['frontend/bindings/**/*']
+    cmds:
+      - wails3 generate bindings -clean=true -ts -i
+
+  frontend:
+    deps: [frontend:deps, bindings]
+    dir: frontend
+    cmds:
+      - npm run {{if eq .DEV "true"}}build:dev{{else}}build{{end}}
+
+  # The todown CLI, which runs the host (todown __serve). It needs no cgo.
+  host:
+    dir: ..
+    env:
+      CGO_ENABLED: '0'
+    cmds:
+      - go build {{.BUILD_FLAGS}} -o "desktop/{{.BIN_DIR}}/todown{{.EXE}}" ./cmd/todown
+
+  build:
+    summary: Builds todown-desktop and todown into build/bin
+    deps:
+      - task: frontend
+        vars: {DEV: '{{.DEV}}'}
+      - task: host
+        vars: {DEV: '{{.DEV}}'}
+    cmds:
+      - go build {{.BUILD_FLAGS}} -o "{{.BIN_DIR}}/{{.APP_NAME}}{{.EXE}}" .
+
+  package:
+    summary: macOS .app bundle with todown inside (Contents/MacOS/todown)
+    deps: [build]
+    platforms: [darwin]
+    vars:
+      APP: '{{.BIN_DIR}}/todown.app'
+    cmds:
+      - rm -rf "{{.APP}}"
+      - mkdir -p "{{.APP}}/Contents/MacOS" "{{.APP}}/Contents/Resources"
+      - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/todown" "{{.APP}}/Contents/MacOS/"
+      - cp build/darwin/Info.plist "{{.APP}}/Contents/Info.plist"
+      - cp build/darwin/icons.icns "{{.APP}}/Contents/Resources/"
+      - xattr -cr "{{.APP}}"
+      - codesign --force --deep --sign - "{{.APP}}"
+
+  run:
+    summary: Runs the dev build (wails3 dev); the host is the todown next to it
+    cmds:
+      - '"{{.BIN_DIR}}/{{.APP_NAME}}{{.EXE}}"'
+
+  dev:frontend:
+    deps: [frontend:deps]
+    dir: frontend
+    cmds:
+      - npm run dev -- --port {{.VITE_PORT}} --strictPort
+
+  dev:
+    cmds:
+      - wails3 dev -config ./build/config.yml -port {{.VITE_PORT}}

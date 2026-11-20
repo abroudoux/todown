@@ -1,0 +1,264 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/abroudoux/todown/internal/client"
+	"github.com/abroudoux/todown/internal/setup"
+	"github.com/abroudoux/todown/internal/tools"
+)
+
+// ProgressEvent carries the progress of InstallMissing (a Progress).
+const ProgressEvent = "setup:progress"
+
+// PingEvery: the app tells the host it is open that often, so the host does
+// not stop while the window is open.
+const PingEvery = 30 * time.Second
+
+// setupHost is the part of the host's API the onboarding uses
+// (*client.Client).
+type setupHost interface {
+	SetupState(ctx context.Context) (setup.SetupState, error)
+	InstallMissing(ctx context.Context, progress func(tool string, done, total int64)) error
+	SetupFilmsDir(ctx context.Context, dir string) (string, error)
+	SetOpenSubtitles(ctx context.Context, user, pass string) error
+	SkipOpenSubtitles(ctx context.Context) error
+	FinishSetup(ctx context.Context) error
+	Ping(ctx context.Context) error
+}
+
+// Setup is the Wails service of the first-launch onboarding. It is a
+// client of the todown host: every change goes through it.
+type Setup struct {
+	connect func(ctx context.Context) (setupHost, error)
+	emit    func(name string, data any)
+	// pickDir shows the native folder picker; "" means cancelled.
+	pickDir func(title, start string) (string, error)
+
+	mu   sync.Mutex
+	host setupHost
+}
+
+// NewSetup reaches the host through package client (which starts it when
+// it does not answer).
+func NewSetup(emit func(name string, data any), pickDir func(title, start string) (string, error)) *Setup {
+	return &Setup{
+		connect: func(ctx context.Context) (setupHost, error) { return client.Connect(ctx) },
+		emit:    emit,
+		pickDir: pickDir,
+	}
+}
+
+// ToolRow is one line of the tools screen.
+type ToolRow struct {
+	Name      string `json:"name"`
+	Installed bool   `json:"installed"`
+	Label     string `json:"label"` // « installé ✓ », « à installer » or « non disponible »
+}
+
+// OnboardingState is what the onboarding screens show.
+type OnboardingState struct {
+	Done  bool      `json:"done"`
+	Tools []ToolRow `json:"tools"`
+	// ToolsReady: every tool is installed (« Continuer » is possible).
+	ToolsReady bool `json:"tools_ready"`
+	// CanInstall: a missing tool can be downloaded (« Installer »).
+	CanInstall bool `json:"can_install"`
+	// ToolsMessage explains the missing tools todown cannot download yet.
+	ToolsMessage string `json:"tools_message"`
+	// FilmsDir is the films folder: the current one when it exists, else
+	// the proposal (todown in the videos folder of the OS).
+	FilmsDir      string `json:"films_dir"`
+	FilmsDirOK    bool   `json:"films_dir_ok"`
+	OpenSubtitles string `json:"opensubtitles"` // "configured", "skipped" or "missing"
+	// CanFinish: the tools are installed and the films folder usable.
+	CanFinish bool `json:"can_finish"`
+}
+
+// Progress is one setup:progress event.
+type Progress struct {
+	Tool    string `json:"tool"`
+	Done    int64  `json:"done"`
+	Total   int64  `json:"total"`
+	Percent int    `json:"percent"` // 0-100, 0 when the size is unknown
+}
+
+func (s *Setup) hostFor(ctx context.Context) (setupHost, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.host == nil {
+		h, err := s.connect(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.host = h
+	}
+	return s.host, nil
+}
+
+// State reads the onboarding state from the host.
+func (s *Setup) State(ctx context.Context) (OnboardingState, error) {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return OnboardingState{}, err
+	}
+	st, err := h.SetupState(ctx)
+	if err != nil {
+		return OnboardingState{}, err
+	}
+	return view(st), nil
+}
+
+func view(st setup.SetupState) OnboardingState {
+	v := OnboardingState{
+		Done:          st.Done,
+		ToolsReady:    true,
+		FilmsDir:      st.FilmsDir,
+		FilmsDirOK:    st.FilmsDirOK,
+		OpenSubtitles: st.OpenSubtitles,
+	}
+	if !st.FilmsDirOK && st.DefaultFilmsDir != "" {
+		v.FilmsDir = st.DefaultFilmsDir
+	}
+	var unavailable []string
+	for _, t := range st.Tools {
+		row := ToolRow{Name: t.Name, Installed: t.Installed, Label: "installé ✓"}
+		switch {
+		case t.Installed:
+		case t.Installable:
+			row.Label = "à installer"
+			v.CanInstall = true
+		default:
+			row.Label = "non disponible"
+			unavailable = append(unavailable, t.Name)
+		}
+		v.ToolsReady = v.ToolsReady && t.Installed
+		v.Tools = append(v.Tools, row)
+	}
+	switch len(unavailable) {
+	case 0:
+	case 1:
+		v.ToolsMessage = unavailable[0] + " n'est pas encore disponible au téléchargement pour cette plateforme — installe-le puis réessaie"
+	default:
+		v.ToolsMessage = strings.Join(unavailable, " et ") + " ne sont pas encore disponibles au téléchargement pour cette plateforme — installe-les puis réessaie"
+	}
+	v.CanFinish = v.ToolsReady && st.FilmsDirOK
+	return v
+}
+
+// InstallMissing downloads the missing tools in the host; progress goes
+// out as setup:progress events.
+func (s *Setup) InstallMissing(ctx context.Context) error {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return err
+	}
+	err = h.InstallMissing(ctx, func(tool string, done, total int64) {
+		p := Progress{Tool: tool, Done: done, Total: total}
+		if total > 0 {
+			p.Percent = int(min(100, done*100/total))
+		}
+		if s.emit != nil {
+			s.emit(ProgressEvent, p)
+		}
+	})
+	if err != nil && strings.Contains(err.Error(), tools.OfflineMsg) {
+		return errors.New("Pas de connexion internet")
+	}
+	return err
+}
+
+// SetFilmsDir chooses dir as the films folder (created if needed); the
+// error says why the host refused it.
+func (s *Setup) SetFilmsDir(ctx context.Context, dir string) error {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = h.SetupFilmsDir(ctx, dir)
+	return err
+}
+
+// ChooseFilmsDir shows the native folder picker and sets the chosen
+// folder. It returns the folder, or "" when cancelled.
+func (s *Setup) ChooseFilmsDir(ctx context.Context) (string, error) {
+	if s.pickDir == nil {
+		return "", errors.New("sélecteur de dossier indisponible")
+	}
+	start := ""
+	if st, err := s.State(ctx); err == nil {
+		start = st.FilmsDir
+	}
+	dir, err := s.pickDir("Dossier des films", start)
+	if err != nil {
+		return "", fmt.Errorf("sélecteur de dossier : %w", err)
+	}
+	if dir == "" {
+		return "", nil
+	}
+	if err := s.SetFilmsDir(ctx, dir); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// SetOpenSubtitles checks the account with OpenSubtitles and stores it.
+func (s *Setup) SetOpenSubtitles(ctx context.Context, user, pass string) error {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return err
+	}
+	return h.SetOpenSubtitles(ctx, user, pass)
+}
+
+// Skip is « Passer » on the OpenSubtitles screen.
+func (s *Setup) Skip(ctx context.Context) error {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return err
+	}
+	return h.SkipOpenSubtitles(ctx)
+}
+
+// Finish ends the onboarding: the tools must be installed and the films
+// folder usable; the OpenSubtitles account is optional.
+func (s *Setup) Finish(ctx context.Context) error {
+	st, err := s.State(ctx)
+	if err != nil {
+		return err
+	}
+	for _, t := range st.Tools {
+		if !t.Installed {
+			return fmt.Errorf("%s n'est pas installé", t.Name)
+		}
+	}
+	if !st.FilmsDirOK {
+		return errors.New("choisis d'abord le dossier des films")
+	}
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return err
+	}
+	return h.FinishSetup(ctx)
+}
+
+// keepAlive pings the host every period until ctx ends.
+func (s *Setup) keepAlive(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if h, err := s.hostFor(ctx); err == nil {
+				h.Ping(ctx)
+			}
+		}
+	}
+}
