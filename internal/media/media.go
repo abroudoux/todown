@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/abroudoux/todown/internal/tools"
 )
 
 var videoExts = map[string]bool{".mp4": true, ".mkv": true, ".avi": true, ".m4v": true, ".mov": true}
@@ -101,8 +103,9 @@ type Track struct {
 // Remux copies the video and audio streams of video (no re-encoding) and the
 // given subtitle tracks into out (.mkv).
 func Remux(video string, subs []Track, out string) error {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		return fmt.Errorf("ffmpeg introuvable (installe-le avec: brew install ffmpeg)")
+	ffmpeg, err := tools.Path("ffmpeg")
+	if err != nil {
+		return err
 	}
 
 	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", video}
@@ -129,7 +132,7 @@ func Remux(video string, subs []Track, out string) error {
 	tmp := out + ".part.mkv"
 	args = append(args, tmp)
 
-	cmd := exec.Command("ffmpeg", args...)
+	cmd := exec.Command(ffmpeg, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
