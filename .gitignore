@@ -12,3 +12,6 @@ desktop/frontend/node_modules/
 *.p12
 *.pfx
 .DS_Store
+
+# espace de travail des agents
+.superpowers/
