@@ -23,6 +23,9 @@ const (
 	Running State = "en traitement"
 	Done    State = "terminé"
 	Failed  State = "échec"
+	// Removing: forgotten by the user; the host removes its torrent and
+	// its own files, then drops the job.
+	Removing State = "retrait"
 )
 
 type Job struct {
@@ -37,6 +40,13 @@ type Job struct {
 	Output  string    `json:"output,omitempty"`
 	Added   time.Time `json:"added"`
 	Updated time.Time `json:"updated"`
+	RetryAt time.Time `json:"retry_at,omitempty"` // post-processing waits until then (subtitle quota)
+
+	// What the host needs to (re)add the torrent to its engine: a magnet
+	// link or the path of a saved .torrent file, and the folder of the raw
+	// files.
+	Source      string `json:"source,omitempty"`
+	DownloadDir string `json:"download_dir,omitempty"`
 }
 
 func (j Job) Name() string {
@@ -113,6 +123,7 @@ func Set(hash string, state State, detail string) error {
 			}
 			l[i].State = state
 			l[i].Updated = time.Now()
+			l[i].RetryAt = time.Time{}
 			switch state {
 			case Failed:
 				l[i].Error = detail
@@ -168,11 +179,14 @@ func TryLockWatcher() (release func(), ok bool, err error) {
 	if !locked {
 		return nil, false, nil
 	}
-	if f, err := os.OpenFile(lock.Path(), os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
-		fmt.Fprintf(f, "%d\n", os.Getpid())
-		f.Close()
-	}
-	return func() { lock.Unlock() }, true, nil
+	// The pid goes to its own file: on Windows the locked file cannot be
+	// written through a second handle.
+	pid := filepath.Join(Dir(), "watcher.pid")
+	_ = os.WriteFile(pid, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o644)
+	return func() {
+		os.Remove(pid)
+		lock.Unlock()
+	}, true, nil
 }
 
 func pausedPath() string { return filepath.Join(Dir(), "paused") }
@@ -197,4 +211,18 @@ func SetPaused(on bool) error {
 		return err
 	}
 	return os.WriteFile(pausedPath(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o644)
+}
+
+// Wait puts a downloaded film back in the queue until at, with the reason
+// shown to the user.
+func Wait(hash string, at time.Time, reason string) error {
+	hash = strings.ToLower(hash)
+	return Update(func(l []Job) ([]Job, error) {
+		for i := range l {
+			if l[i].Hash == hash {
+				l[i].State, l[i].Error, l[i].RetryAt, l[i].Updated = Pending, reason, at, time.Now()
+			}
+		}
+		return l, nil
+	})
 }

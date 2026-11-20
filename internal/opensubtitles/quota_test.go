@@ -1,0 +1,39 @@
+package opensubtitles
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestQuotaErrorUsesResetTime(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(406)
+		w.Write([]byte(`{"requests":21,"remaining":-1,"message":"You have downloaded your allowed 20 subtitles for 24h.","reset_time":"07 hours and 23 minutes","reset_time_utc":"2026-11-21T13:03:16.000Z"}`))
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: srv.Client(), APIKey: "k", base: srv.URL}
+	_, err := c.Download(Subtitle{FileID: 1})
+	var q *QuotaError
+	if !errors.As(err, &q) {
+		t.Fatalf("erreur %v, attendu *QuotaError", err)
+	}
+	if want := time.Date(2026, 11, 21, 13, 3, 16, 0, time.UTC); !q.ResetAt.Equal(want) {
+		t.Fatalf("ResetAt = %v, attendu %v", q.ResetAt, want)
+	}
+}
+
+func TestTooManyRequestsRetriesSoon(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: srv.Client(), APIKey: "k", base: srv.URL}
+	_, err := c.Download(Subtitle{FileID: 1})
+	var q *QuotaError
+	if !errors.As(err, &q) || time.Until(q.ResetAt) > 2*time.Minute {
+		t.Fatalf("erreur %v, attendu une reprise dans la minute", err)
+	}
+}

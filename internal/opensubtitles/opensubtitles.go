@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/abroudoux/todown/internal/secrets"
 )
@@ -298,7 +299,7 @@ func (c *Client) do(method, path string, in, out any) error {
 		case http.StatusUnauthorized, http.StatusForbidden:
 			return fmt.Errorf("OpenSubtitles refuse l'accès (%s): vérifie la clé API et les identifiants", resp.Status)
 		case 406, http.StatusTooManyRequests:
-			return fmt.Errorf("quota OpenSubtitles atteint (%s) %s", resp.Status, msg)
+			return quotaError(resp.StatusCode, data, msg)
 		}
 		return fmt.Errorf("OpenSubtitles a répondu %s %s", resp.Status, msg)
 	}
@@ -306,6 +307,33 @@ func (c *Client) do(method, path string, in, out any) error {
 		return fmt.Errorf("réponse OpenSubtitles illisible: %w", err)
 	}
 	return nil
+}
+
+// QuotaError means the download quota is used up; downloads work again
+// after ResetAt.
+type QuotaError struct {
+	ResetAt time.Time
+	Message string
+}
+
+func (e *QuotaError) Error() string {
+	return fmt.Sprintf("quota OpenSubtitles atteint, réinitialisation à %s", e.ResetAt.Local().Format("15h04 (02/01)"))
+}
+
+// quotaError builds a QuotaError from a 406 (daily quota: reset_time_utc)
+// or 429 (too many requests in a short time) answer.
+func quotaError(status int, data []byte, msg string) *QuotaError {
+	var q struct {
+		ResetTimeUTC time.Time `json:"reset_time_utc"`
+	}
+	_ = json.Unmarshal(data, &q)
+	switch {
+	case !q.ResetTimeUTC.IsZero():
+		return &QuotaError{ResetAt: q.ResetTimeUTC, Message: msg}
+	case status == http.StatusTooManyRequests:
+		return &QuotaError{ResetAt: time.Now().Add(time.Minute), Message: msg}
+	}
+	return &QuotaError{ResetAt: time.Now().Add(time.Hour), Message: msg} // unknown: retry hourly
 }
 
 // Hash computes the OpenSubtitles movie hash: file size + 64-bit sums of the

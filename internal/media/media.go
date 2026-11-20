@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/abroudoux/todown/internal/subsync"
 	"github.com/abroudoux/todown/internal/tools"
@@ -124,4 +126,23 @@ func tail(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// Duration reads the length of a video from its own metadata (ffprobe,
+// local: no network). It returns 0 when unknown.
+func Duration(video string) time.Duration {
+	ffprobe, err := tools.Path("ffprobe")
+	if err != nil {
+		return 0
+	}
+	out, err := exec.Command(ffprobe, "-v", "error", "-show_entries", "format=duration",
+		"-of", "default=noprint_wrappers=1:nokey=1", video).Output()
+	if err != nil {
+		return 0
+	}
+	secs, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	if err != nil || secs <= 0 {
+		return 0
+	}
+	return time.Duration(secs * float64(time.Second))
 }
