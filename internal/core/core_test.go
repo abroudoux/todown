@@ -300,7 +300,7 @@ func TestStatusMergesEngineAndJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.Transmission || s.Down != 100 || s.Up != 2 || len(s.Downloads) != 2 {
+	if !s.Transmission || s.Down != 100 || s.Up != 2 || len(s.Downloads) != 2 || s.Engine != "embedded" {
 		t.Fatalf("status = %+v", s)
 	}
 	d := s.Downloads[0]

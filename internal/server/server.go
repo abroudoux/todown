@@ -33,10 +33,13 @@
 //	POST /clean                     {"removed": n}
 //	POST /retry                     {"retried": n}
 //	GET  /setup/state               setup.SetupState
-//	POST /setup/install             newline-delimited JSON, see handleInstall
+//	POST /setup/install {force?}    newline-delimited JSON, see handleInstall
+//	                                (force: reinstall every published tool)
 //	POST /setup/films-dir {dir}     {"films_dir": …}
 //	POST /setup/opensubtitles {user, pass}  {"ok":true}
 //	POST /setup/opensubtitles/skip  {"ok":true}
+//	POST /setup/opensubtitles/clear {"ok":true}: forgets the stored account
+//	POST /setup/engine {engine}     {"ok":true}: used from the host's next start
 //	POST /setup/finish              {"ok":true}
 //
 // A failure answers {"error": "…"} with a 4xx or 5xx status.
@@ -122,6 +125,7 @@ type Server struct {
 
 	// Test seams.
 	install         func(ctx context.Context, progress func(tool string, done, total int64)) error
+	reinstall       func(ctx context.Context, progress func(tool string, done, total int64)) error
 	importList      func(ctx context.Context, link, parent string) (lists.Report, error)
 	busy            func() bool
 	shutdownTimeout time.Duration // requests still answered after that are cancelled
@@ -160,6 +164,9 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 	if s.install == nil {
 		s.install = setup.InstallMissing
+	}
+	if s.reinstall == nil {
+		s.reinstall = setup.ReinstallTools
 	}
 	if s.importList == nil {
 		s.importList = c.ImportList
@@ -374,6 +381,9 @@ type (
 	idsReq struct {
 		IDs []string `json:"ids"`
 	}
+	engineReq struct {
+		Engine string `json:"engine"`
+	}
 	loginReq struct {
 		User string `json:"user"`
 		Pass string `json:"pass"`
@@ -481,6 +491,8 @@ func (s *Server) routes(mux *http.ServeMux, workCtx context.Context) {
 		return okResp, setup.SetOpenSubtitles(in.User, in.Pass)
 	})
 	handle(mux, "POST /setup/opensubtitles/skip", func(struct{}) (any, error) { return okResp, setup.SkipOpenSubtitles() })
+	handle(mux, "POST /setup/opensubtitles/clear", func(struct{}) (any, error) { return okResp, setup.ClearOpenSubtitles() })
+	handle(mux, "POST /setup/engine", func(in engineReq) (any, error) { return okResp, setup.SetEngine(in.Engine) })
 	handle(mux, "POST /setup/finish", func(struct{}) (any, error) { return okResp, setup.Finish() })
 }
 
@@ -512,7 +524,17 @@ func (s *Server) handleInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	// At most one line per tool every 100 ms, plus its last one.
 	last := map[string]time.Time{}
-	err := s.install(r.Context(), func(tool string, done, total int64) {
+	var in struct {
+		Force bool `json:"force"` // reinstall every published tool
+	}
+	if r.ContentLength != 0 {
+		json.NewDecoder(r.Body).Decode(&in) // no body: install the missing ones
+	}
+	run := s.install
+	if in.Force {
+		run = s.reinstall
+	}
+	err := run(r.Context(), func(tool string, done, total int64) {
 		if done < total && time.Since(last[tool]) < 100*time.Millisecond {
 			return
 		}

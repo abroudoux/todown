@@ -487,7 +487,17 @@ func (c *Client) SetupState(ctx context.Context) (setup.SetupState, error) {
 // InstallMissing installs the missing tools in the host; progress (may be
 // nil) receives each tool's bytes as the host streams them.
 func (c *Client) InstallMissing(ctx context.Context, progress func(tool string, done, total int64)) error {
-	resp, err := c.send(ctx, "POST", "setup/install", nil)
+	return c.install(ctx, nil, progress)
+}
+
+// ReinstallTools downloads again every tool published for this platform
+// (settings « Réinstaller »).
+func (c *Client) ReinstallTools(ctx context.Context, progress func(tool string, done, total int64)) error {
+	return c.install(ctx, map[string]bool{"force": true}, progress)
+}
+
+func (c *Client) install(ctx context.Context, in any, progress func(tool string, done, total int64)) error {
+	resp, err := c.send(ctx, "POST", "setup/install", in)
 	if err != nil {
 		return err
 	}
@@ -533,4 +543,15 @@ func (c *Client) SkipOpenSubtitles(ctx context.Context) error {
 
 func (c *Client) FinishSetup(ctx context.Context) error {
 	return c.do(ctx, "POST", "setup/finish", nil, nil)
+}
+
+// ClearOpenSubtitles forgets the stored OpenSubtitles account.
+func (c *Client) ClearOpenSubtitles(ctx context.Context) error {
+	return c.do(ctx, "POST", "setup/opensubtitles/clear", nil, nil)
+}
+
+// SetEngine chooses the download engine ("embedded" or "transmission"),
+// used from the host's next start.
+func (c *Client) SetEngine(ctx context.Context, engine string) error {
+	return c.do(ctx, "POST", "setup/engine", map[string]string{"engine": engine}, nil)
 }

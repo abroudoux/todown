@@ -23,7 +23,7 @@ func (c *Core) Status() (APIStatus, error) {
 			list = append(list, j)
 		}
 	}
-	s := APIStatus{Downloads: []APIDownload{}, OutDir: c.filmsDir(), Paused: jobs.Paused(), Watcher: WatcherRunning()}
+	s := APIStatus{Downloads: []APIDownload{}, OutDir: c.filmsDir(), Paused: jobs.Paused(), Watcher: WatcherRunning(), Engine: c.engineName()}
 	s.SubtitlesReady = opensubtitles.HasAPIKey()
 
 	byHash := map[string]jobs.Job{}

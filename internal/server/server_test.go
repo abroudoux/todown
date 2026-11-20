@@ -464,3 +464,42 @@ func TestShutdownRouteStopsGracefully(t *testing.T) {
 		t.Fatal("serve.json doit être retiré à l'arrêt")
 	}
 }
+
+func TestSettingsRoutes(t *testing.T) {
+	isolate(t)
+	s := &Server{Core: newCore(t, enginetest.New())}
+	reinstalled := false
+	s.reinstall = func(ctx context.Context, progress func(tool string, done, total int64)) error {
+		reinstalled = true
+		progress("ffmpeg", 10, 10)
+		return nil
+	}
+	s.install = func(context.Context, func(string, int64, int64)) error {
+		t.Error("force: InstallMissing appelé au lieu de la réinstallation")
+		return nil
+	}
+	r := start(t, s)
+
+	_, body := r.call(t, "POST", "setup/install", map[string]bool{"force": true})
+	if !reinstalled || !strings.HasSuffix(string(body), "{\"ok\":true}\n") {
+		t.Fatalf("réinstallation = %v %s", reinstalled, body)
+	}
+
+	if code, body := r.call(t, "POST", "setup/engine", map[string]string{"engine": "transmission"}); code != 200 || string(body) != "{\"ok\":true}\n" {
+		t.Fatalf("setup/engine = %d %s", code, body)
+	}
+	if _, body := r.call(t, "GET", "setup/state", nil); !strings.Contains(string(body), `"engine":"transmission"`) {
+		t.Fatalf("setup/state = %s", body)
+	}
+	if code, _ := r.call(t, "POST", "setup/engine", map[string]string{"engine": "autre"}); code < 400 {
+		t.Fatalf("moteur inconnu: %d", code)
+	}
+
+	keyring.Set("todown", "opensubtitles-user", "moi")
+	if code, body := r.call(t, "POST", "setup/opensubtitles/clear", nil); code != 200 || string(body) != "{\"ok\":true}\n" {
+		t.Fatalf("setup/opensubtitles/clear = %d %s", code, body)
+	}
+	if _, body := r.call(t, "GET", "setup/state", nil); !strings.Contains(string(body), `"opensubtitles":"missing"`) {
+		t.Fatalf("compte encore là: %s", body)
+	}
+}

@@ -293,3 +293,64 @@ func TestSetupStateConfiguredFilmsDirMissing(t *testing.T) {
 		t.Fatal("State ne doit pas créer le dossier")
 	}
 }
+
+func TestSetupStateAccountAndEngine(t *testing.T) {
+	isolate(t)
+	s := State()
+	if s.OpenSubtitlesUser != "" || s.OpenSubtitlesStorage != "keyring" || s.Engine != config.EngineEmbedded {
+		t.Fatalf("neuf: %+v", s)
+	}
+	fakeLogin(t, http.StatusOK)
+	SetOpenSubtitles("moi", "secret")
+	if s := State(); s.OpenSubtitlesUser != "moi" || s.OpenSubtitlesStorage != "keyring" {
+		t.Fatalf("configuré: %+v", s)
+	}
+	t.Setenv("OPENSUBTITLES_USERNAME", "env")
+	if s := State(); s.OpenSubtitlesUser != "env" || s.OpenSubtitlesStorage != "env" {
+		t.Fatalf("variable d'environnement: %+v", s)
+	}
+}
+
+func TestSetEngine(t *testing.T) {
+	isolate(t)
+	if err := SetEngine("transmission"); err != nil {
+		t.Fatal(err)
+	}
+	if config.Load().EngineName() != config.EngineTransmission || State().Engine != "transmission" {
+		t.Fatal("moteur non enregistré")
+	}
+	if err := SetEngine("qbittorrent"); err == nil {
+		t.Fatal("moteur inconnu accepté")
+	}
+	if config.Load().EngineName() != config.EngineTransmission {
+		t.Fatal("moteur changé malgré le refus")
+	}
+}
+
+func TestReinstallTools(t *testing.T) {
+	isolate(t)
+	oldM, oldI := manifest, install
+	t.Cleanup(func() { manifest, install = oldM, oldI })
+	// ffmpeg is published, ffprobe not yet: only ffmpeg is reinstalled,
+	// even though both are installed.
+	manifest = func(goos, goarch string) []tools.Tool {
+		return []tools.Tool{{Name: "ffmpeg", SHA256: "ab"}, {Name: "ffprobe"}}
+	}
+	var installed []string
+	install = func(ctx context.Context, tl tools.Tool, progress func(done, total int64)) error {
+		installed = append(installed, tl.Name)
+		progress(10, 10)
+		return nil
+	}
+	var seen []string
+	if err := ReinstallTools(context.Background(), func(tool string, done, total int64) { seen = append(seen, tool) }); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(installed, ",") != "ffmpeg" || strings.Join(seen, ",") != "ffmpeg" {
+		t.Fatalf("installés=%v progression=%v", installed, seen)
+	}
+	manifest = func(goos, goarch string) []tools.Tool { return []tools.Tool{{Name: "ffmpeg"}} }
+	if err := ReinstallTools(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "téléchargeable") {
+		t.Fatalf("rien de publié: %v", err)
+	}
+}

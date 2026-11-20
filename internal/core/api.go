@@ -64,6 +64,7 @@ type APIStatus struct {
 	Down           int64         `json:"down"`
 	Up             int64         `json:"up"`
 	Transmission   bool          `json:"transmission"` // the torrent engine answers
+	Engine         string        `json:"engine"`       // the engine in use: embedded or transmission
 	Watcher        bool          `json:"watcher"`
 	Agent          bool          `json:"agent"`
 	OutDir         string        `json:"out_dir"`

@@ -490,3 +490,27 @@ func TestConnectRechecksVersionAfterStart(t *testing.T) {
 		t.Fatalf("hôte lancé %d fois, attendu un second essai", starts)
 	}
 }
+
+func TestSettingsCalls(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetEngine(ctx, "transmission"); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := c.SetupState(ctx); err != nil || st.Engine != "transmission" {
+		t.Fatalf("moteur = %q (%v)", st.Engine, err)
+	}
+	if err := c.ClearOpenSubtitles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// No tool is published yet: the host says so.
+	if err := c.ReinstallTools(ctx, nil); err == nil || !strings.Contains(err.Error(), "téléchargeable") {
+		t.Fatalf("réinstallation = %v", err)
+	}
+}

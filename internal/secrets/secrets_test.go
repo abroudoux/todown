@@ -146,3 +146,25 @@ func TestHasOpenSubtitles(t *testing.T) {
 		t.Fatal("compte du fichier non vu")
 	}
 }
+
+func TestAccount(t *testing.T) {
+	isolate(t)
+	keyring.MockInit()
+	if u, where := Account(); u != "" || where != "keyring" {
+		t.Fatalf("vide: %q %q", u, where)
+	}
+	SetOpenSubtitles("alice", "pw")
+	if u, where := Account(); u != "alice" || where != "keyring" {
+		t.Fatalf("trousseau: %q %q", u, where)
+	}
+
+	isolate(t)
+	keyring.MockInitWithError(errors.New("no dbus"))
+	if _, where := Account(); where != "file" {
+		t.Fatalf("sans trousseau: %q", where)
+	}
+	SetOpenSubtitles("bob", "pw")
+	if u, where := Account(); u != "bob" || where != "file" {
+		t.Fatalf("fichier: %q %q", u, where)
+	}
+}

@@ -40,7 +40,14 @@ type SetupState struct {
 	// the videos folder of the OS.
 	DefaultFilmsDir string `json:"default_films_dir"`
 	OpenSubtitles   string `json:"opensubtitles"` // "configured", "skipped" or "missing"
-	Done            bool   `json:"done"`
+	// OpenSubtitlesUser is the stored username (never the password).
+	OpenSubtitlesUser string `json:"opensubtitles_user,omitempty"`
+	// OpenSubtitlesStorage is where the account is (or would be) kept:
+	// "keyring", "file" (no usable keyring) or "env" (environment variables).
+	OpenSubtitlesStorage string `json:"opensubtitles_storage"`
+	// Engine is the configured download engine: "embedded" or "transmission".
+	Engine string `json:"engine"`
+	Done   bool   `json:"done"`
 }
 
 // Seams for tests.
@@ -58,9 +65,15 @@ func State() SetupState {
 		FilmsDir:        config.FilmsDir(),
 		FilmsDirOK:      config.FilmsDirAvailable(),
 		DefaultFilmsDir: DefaultFilmsDir(),
-		OpenSubtitles:   openSubtitlesState(c),
+		Engine:          c.EngineName(),
 		Done:            c.SetupDone,
 	}
+	if u := os.Getenv("OPENSUBTITLES_USERNAME"); u != "" {
+		s.OpenSubtitlesUser, s.OpenSubtitlesStorage = u, "env"
+	} else {
+		s.OpenSubtitlesUser, s.OpenSubtitlesStorage = secrets.Account()
+	}
+	s.OpenSubtitles = openSubtitlesState(c, s.OpenSubtitlesUser)
 	if c.FilmsDir != "" && !s.FilmsDirOK {
 		s.FilmsDirError = "dossier des films introuvable : " + c.FilmsDir + " (disque débranché ?)"
 	}
@@ -84,11 +97,9 @@ func checkTools() []tools.Check {
 	return out
 }
 
-func openSubtitlesState(c config.Config) string {
-	if os.Getenv("OPENSUBTITLES_USERNAME") != "" {
-		return OpenSubtitlesConfigured
-	}
-	if secrets.HasOpenSubtitles() {
+// openSubtitlesState: user is the stored (or environment) username.
+func openSubtitlesState(c config.Config, user string) string {
+	if user != "" {
 		return OpenSubtitlesConfigured
 	}
 	if c.OpenSubtitlesSkipped {
@@ -129,6 +140,42 @@ func InstallMissing(ctx context.Context, progress func(tool string, done, total 
 		}
 	}
 	return nil
+}
+
+// ReinstallTools downloads again every tool published for this platform,
+// installed or not (settings « Réinstaller »).
+func ReinstallTools(ctx context.Context, progress func(tool string, done, total int64)) error {
+	var published []tools.Tool
+	for _, t := range manifest(runtime.GOOS, runtime.GOARCH) {
+		if t.SHA256 != "" {
+			published = append(published, t)
+		}
+	}
+	if len(published) == 0 {
+		return errors.New("aucun outil n'est encore téléchargeable pour cette plateforme")
+	}
+	for _, t := range published {
+		err := install(ctx, t, func(done, total int64) {
+			if progress != nil {
+				progress(t.Name, done, total)
+			}
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetEngine chooses the download engine: "embedded" or "transmission". The
+// host uses it from its next start.
+func SetEngine(name string) error {
+	if name != config.EngineEmbedded && name != config.EngineTransmission {
+		return fmt.Errorf("moteur inconnu : %s", name)
+	}
+	c := config.Load()
+	c.Engine = name
+	return config.Save(c)
 }
 
 // SetFilmsDir chooses the films folder: it must be writable (created if

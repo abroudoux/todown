@@ -67,6 +67,24 @@ func HasOpenSubtitles() bool {
 	return ferr == nil && fu != ""
 }
 
+// Account returns the stored username (never the password) and where the
+// account is kept: "keyring" or "file". With no account, where tells where
+// one would go.
+func Account() (user, where string) {
+	u, err := keyring.Get(service, userKey)
+	if err == nil && u != "" {
+		return u, "keyring"
+	}
+	fu, _, ferr := readFile()
+	if ferr == nil && fu != "" {
+		return fu, "file"
+	}
+	if usable(err) {
+		return "", "keyring"
+	}
+	return "", "file"
+}
+
 // SetOpenSubtitles stores the account.
 func SetOpenSubtitles(user, pass string) error {
 	if err := kSet(service, userKey, user); err == nil {
