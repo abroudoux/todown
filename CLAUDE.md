@@ -3,7 +3,7 @@
 Téléchargeur de films : lien Letterboxd (film ou liste) → YTS → torrent → .mkv avec sous-titres FR/EN synchronisés.
 
 ## État et cap
-- Aujourd'hui : CLI Go (`cmd/todown`) + app macOS Swift (`app/`) qui appelle `todown json …`.
+- Aujourd'hui : CLI Go (`cmd/todown`), qui fait aussi l'hôte (`todown __serve`), + app desktop Wails (`desktop/`, module Go à part) qui en est le client. L'app Swift (`app/`) est retirée ; une ancienne installation (CLI + agents launchd) est reprise au premier lancement par `internal/migrate`.
 - Cap : app multiplateforme installable par un non-dev. Plan : `docs/superpowers/plans/2026-11-20-distribution-multiplateforme.md` (à exécuter tâche par tâche, la tâche 0 est faite).
 
 ## Règles du projet
@@ -15,5 +15,6 @@ Téléchargeur de films : lien Letterboxd (film ou liste) → YTS → torrent �
 ## Commandes
 - Go est installé via gvm : `export PATH=$HOME/.gvm/gos/go1.26/bin:$PATH GOROOT=$HOME/.gvm/gos/go1.26`
 - Tests : `go test ./...` · formatage : `gofmt -l .` doit être vide · `go vet ./...`
-- App Swift actuelle : `app/build.sh` (swiftc direct, SwiftPM cassé sur cette machine).
+- Module racine sans cgo : `CGO_ENABLED=0 go test ./...` et `CGO_ENABLED=0 go build ./cmd/todown`.
+- App desktop (`desktop/`, cgo, Node de Homebrew) : `cd desktop && CGO_ENABLED=1 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk wails3 package` → `desktop/build/bin/todown.app` (todown dedans). Tests : `go test .` dans `desktop/`.
 - Ne pas installer par-dessus `~/.local/bin/todown` sans le dire : c'est le binaire utilisé au quotidien (construit depuis `~/dev/perso/torrent-downloader`).

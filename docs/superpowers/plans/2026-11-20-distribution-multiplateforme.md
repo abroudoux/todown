@@ -74,7 +74,7 @@
 | `cmd/todown/*.go` (modifié) | Devient une fine couche CLI au-dessus de `internal/core` |
 | `desktop/` (créé) | App Wails v3 : `main.go`, `services.go`, `frontend/` |
 | `.github/workflows/tools.yml`, `release.yml` (créés) | Build d'ffmpeg LGPL ; build et packaging de l'app |
-| `app/` (Swift) | Gardé jusqu'à la tâche 12, puis supprimé |
+| `app/` (Swift) | Supprimé à la tâche 12 (le dessin de l'icône est dans `desktop/build/make-icon.swift`) |
 
 ---
 
@@ -384,7 +384,7 @@ Le moteur intégré vit dans un processus. Pour que le CLI et l'app voient les m
 
 ### Task 13: packaging et CI de release
 
-**Fichiers :** créer `.github/workflows/release.yml`, `desktop/build/` (icônes générées depuis `Icon/make-icon.swift`, exportées en PNG 1024 et commitées) et `docs/installation.md`.
+**Fichiers :** créer `.github/workflows/release.yml`, `desktop/build/` (icônes générées depuis `desktop/build/make-icon.swift`, exportées en PNG 1024 et commitées) et `docs/installation.md`.
 
 **Matrice et livrables :**
 
