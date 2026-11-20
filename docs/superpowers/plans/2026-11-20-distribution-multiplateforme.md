@@ -35,6 +35,7 @@
   - meilleure qualité disponible par défaut (films et listes ; l'aperçu présélectionne la version `default` choisie par le Go) ;
   - chaque film est un fichier posé directement dans le dossier choisi, sans sous-dossier : `(Année) Titre - 1h57.mkv` (ou `- 45min`), la durée étant lue en local dans le fichier vidéo avec ffprobe, sans appel d'API. La détection des films déjà présents reconnaît ce format et les deux anciens (`(Année) Titre - 1h57/Titre (Année).mkv` et `Titre (Année)/Titre (Année).mkv`) ;
   - pas de limite au nombre de téléchargements simultanés (pas de file d'attente) ;
+  - tant qu'un film se télécharge ou se convertit (hors pause globale et hors attente du quota de sous-titres), l'ordinateur ne se met pas en veille de lui-même ; l'écran peut s'éteindre. macOS : `caffeinate -i -w <pid>` ; Windows : `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` ; Linux : `systemd-inhibit --what=idle` (ou rien si absent). Repris de `keepAwake` dans `~/dev/perso/torrent-downloader/cmd/todown/watch.go` par `core.Run` (tâche 9) ;
   - retrait multiple : les téléchargements en cours sont arrêtés et leurs fichiers partiels effacés ; un film terminé est seulement retiré de todown, son `.mkv` reste sur le disque (jamais de suppression ni de mise à la Corbeille du film final) ; un film en cours de conversion est laissé tel quel et signalé ;
   - pas de seed ;
   - envoi plafonné à 20 Ko/s pendant le téléchargement ;
