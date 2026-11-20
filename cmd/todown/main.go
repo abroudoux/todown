@@ -348,7 +348,7 @@ func choose(movie *yts.Movie) (*yts.Torrent, error) {
 	}
 
 	idx := 0
-	if best, err := yts.Pick(movie.Torrents, "1080p"); err == nil {
+	if best, err := yts.Pick(movie.Torrents, "best"); err == nil {
 		for i := range movie.Torrents {
 			if &movie.Torrents[i] == best {
 				idx = i

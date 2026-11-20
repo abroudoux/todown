@@ -37,7 +37,7 @@ Les films déjà présents sont ignorés: réimporter une liste retente ceux qui
 `
 
 const (
-	listQuality = "1080p" // repli sur la meilleure qualité dispo
+	listQuality = "best" // toujours la meilleure qualité disponible
 	listMinFree = 10 << 30
 )
 

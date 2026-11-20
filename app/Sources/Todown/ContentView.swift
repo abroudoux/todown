@@ -223,7 +223,7 @@ private struct FilmSheet: View {
         .padding(20)
         .frame(width: 520)
         .onAppear {
-            selection = (film.torrents.first { $0.quality == "1080p" } ?? film.torrents.last)?.id
+            selection = (film.torrents.first { $0.id == film.default } ?? film.torrents.last)?.id
         }
     }
 

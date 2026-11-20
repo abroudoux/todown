@@ -8,6 +8,7 @@ struct Film: Decodable, Equatable {
     let imdbId: String
     let cover: String?
     let torrents: [Torrent]
+    let `default`: String // version chosen by todown (best quality)
 
     var name: String { year > 0 ? "\(title) (\(year))" : title }
 }

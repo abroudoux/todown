@@ -32,6 +32,7 @@
 - Au premier lancement, les étapes sont, dans l'ordre : **Outils → Dossier des films → Compte OpenSubtitles**. Le compte OpenSubtitles a un bouton « Passer ». Tout est reconfigurable dans les Réglages.
 - Les textes de l'interface sont en français.
 - Les comportements actuels sont conservés :
+  - meilleure qualité disponible par défaut (films et listes ; l'aperçu présélectionne la version `default` choisie par le Go) ;
   - pas de seed ;
   - envoi plafonné à 20 Ko/s pendant le téléchargement ;
   - suppression des fichiers bruts et des `.srt` une fois le `.mkv` créé ;

@@ -10,7 +10,7 @@ Téléchargeur de films : lien Letterboxd (film ou liste) → YTS → torrent �
 - Toute la logique métier est en Go (`internal/…`). L'interface affiche et appelle, rien de plus.
 - Textes de l'interface et messages utilisateur en français.
 - Pas de secret dans le dépôt (clé API OpenSubtitles injectée au build, identifiants dans le trousseau).
-- Comportements à garder : pas de seed, envoi limité à 20 Ko/s pendant le téléchargement, fichiers bruts et .srt supprimés après le .mkv, téléchargement sur le disque de destination, repli magnet si le .torrent est bloqué, 10 Go gardés libres.
+- Comportements à garder : meilleure qualité disponible par défaut, pas de seed, envoi limité à 20 Ko/s pendant le téléchargement, fichiers bruts et .srt supprimés après le .mkv, téléchargement sur le disque de destination, repli magnet si le .torrent est bloqué, 10 Go gardés libres.
 
 ## Commandes
 - Go est installé via gvm : `export PATH=$HOME/.gvm/gos/go1.26/bin:$PATH GOROOT=$HOME/.gvm/gos/go1.26`

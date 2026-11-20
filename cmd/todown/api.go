@@ -46,6 +46,7 @@ type apiFilm struct {
 	IMDbID   string       `json:"imdb_id"`
 	Cover    string       `json:"cover,omitempty"`
 	Torrents []apiTorrent `json:"torrents"`
+	Default  string       `json:"default"` // hash of the version picked by default: the best quality
 }
 
 type apiJob struct {
@@ -271,6 +272,9 @@ func apiResolve(link string) (apiFilm, error) {
 	f := apiFilm{Title: movie.Title, Year: movie.Year, IMDbID: movie.IMDbCode, Cover: cover}
 	if f.IMDbID == "" {
 		f.IMDbID = film.IMDbID
+	}
+	if best, err := yts.Pick(movie.Torrents, "best"); err == nil {
+		f.Default = strings.ToLower(best.Hash)
 	}
 	for _, t := range movie.Torrents {
 		f.Torrents = append(f.Torrents, apiTorrent{
