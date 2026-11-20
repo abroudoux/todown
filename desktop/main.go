@@ -11,6 +11,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/abroudoux/todown/internal/client"
+	"github.com/abroudoux/todown/internal/version"
 )
 
 //go:embed all:frontend/dist
@@ -23,6 +24,9 @@ func init() {
 func main() {
 	// The host is the todown program shipped with the app, never the app
 	// itself.
+	// A host of another version (an older todown still running) is
+	// replaced by the one shipped with this app.
+	client.RequireVersion = version.Version
 	if exe, err := client.BundledHost(); err == nil {
 		client.HostExe = exe
 	} else {

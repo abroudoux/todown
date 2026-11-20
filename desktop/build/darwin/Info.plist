@@ -11,7 +11,7 @@
     <key>CFBundleExecutable</key>
     <string>todown-desktop</string>
     <key>CFBundleIdentifier</key>
-    <string>fr.abroudoux.todown</string>
+    <string>com.todown.app</string>
     <key>CFBundleVersion</key>
     <string>0.1.0</string>
     <key>CFBundleShortVersionString</key>

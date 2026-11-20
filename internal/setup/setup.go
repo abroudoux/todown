@@ -33,6 +33,9 @@ type SetupState struct {
 	Tools      []tools.Check `json:"tools"`
 	FilmsDir   string        `json:"films_dir"`
 	FilmsDirOK bool          `json:"films_dir_ok"`
+	// FilmsDirError: the chosen films folder is missing (unplugged disk…).
+	// Empty when no folder was chosen yet.
+	FilmsDirError string `json:"films_dir_error,omitempty"`
 	// DefaultFilmsDir is the folder proposed by the onboarding: todown in
 	// the videos folder of the OS.
 	DefaultFilmsDir string `json:"default_films_dir"`
@@ -50,7 +53,7 @@ var (
 // State reads the current state of the onboarding.
 func State() SetupState {
 	c := config.Load()
-	return SetupState{
+	s := SetupState{
 		Tools:           checkTools(),
 		FilmsDir:        config.FilmsDir(),
 		FilmsDirOK:      config.FilmsDirAvailable(),
@@ -58,6 +61,10 @@ func State() SetupState {
 		OpenSubtitles:   openSubtitlesState(c),
 		Done:            c.SetupDone,
 	}
+	if c.FilmsDir != "" && !s.FilmsDirOK {
+		s.FilmsDirError = "dossier des films introuvable : " + c.FilmsDir + " (disque débranché ?)"
+	}
+	return s
 }
 
 // DefaultFilmsDir is todown in the videos folder of the OS.

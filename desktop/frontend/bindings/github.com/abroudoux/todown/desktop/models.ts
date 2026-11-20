@@ -31,6 +31,12 @@ export interface OnboardingState {
     "films_dir_ok": boolean;
 
     /**
+     * FilmsDirError: the chosen folder is missing (unplugged disk…); it is
+     * shown as is, with this message, instead of the default.
+     */
+    "films_dir_error": string;
+
+    /**
      * "configured", "skipped" or "missing"
      */
     "opensubtitles": string;
@@ -61,9 +67,32 @@ export interface Progress {
 export interface ToolRow {
     "name": string;
     "installed": boolean;
+    "status": ToolStatus;
 
     /**
      * « installé ✓ », « à installer » or « non disponible »
      */
     "label": string;
 }
+
+/**
+ * ToolStatus is the state of a tool on the tools screen.
+ */
+export enum ToolStatus {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    ToolInstalled = "installed",
+
+    /**
+     * todown can download it
+     */
+    ToolMissing = "missing",
+
+    /**
+     * missing, no download yet
+     */
+    ToolUnavailable = "unavailable",
+};

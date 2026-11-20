@@ -2,7 +2,8 @@
 app/build/
 app/.build/
 desktop/build/bin/
-desktop/frontend/dist/
+desktop/frontend/dist/*
+!desktop/frontend/dist/.gitkeep
 desktop/frontend/node_modules/
 desktop/.task/
 /todown

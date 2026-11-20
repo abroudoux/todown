@@ -271,3 +271,25 @@ func TestSetupStateToolsInstallable(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupStateConfiguredFilmsDirMissing(t *testing.T) {
+	home := isolate(t)
+	// No folder chosen yet: nothing to report, the onboarding proposes one.
+	if s := State(); s.FilmsDirError != "" {
+		t.Fatalf("FilmsDirError = %q", s.FilmsDirError)
+	}
+	// A chosen folder on a disk now unplugged: reported, not replaced.
+	gone := filepath.Join(home, "Volumes", "Disque", "films")
+	c := config.Load()
+	c.FilmsDir = gone
+	if err := config.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	s := State()
+	if s.FilmsDir != gone || s.FilmsDirOK || !strings.Contains(s.FilmsDirError, gone) {
+		t.Fatalf("état: %+v", s)
+	}
+	if _, err := os.Stat(gone); !os.IsNotExist(err) {
+		t.Fatal("State ne doit pas créer le dossier")
+	}
+}

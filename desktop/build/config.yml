@@ -3,7 +3,7 @@ version: '3'
 info:
   companyName: "todown"
   productName: "todown"
-  productIdentifier: "fr.abroudoux.todown"
+  productIdentifier: "com.todown.app"
   description: "Télécharge les films d'une liste Letterboxd, avec sous-titres."
   version: "0.1.0"
 dev_mode:

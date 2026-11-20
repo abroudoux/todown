@@ -9,8 +9,12 @@ vars:
   BIN_DIR: build/bin
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
   EXE: '{{if eq OS "windows"}}.exe{{end}}'
+  # Build version, the same for the app and the todown it ships (the app
+  # replaces a host of another version): wails3 build VERSION=1.2.0
+  VERSION: '{{.VERSION | default "dev"}}'
+  VERSION_FLAG: '-X github.com/abroudoux/todown/internal/version.Version={{.VERSION}}'
   # Production flags, or debug ones with DEV=true.
-  BUILD_FLAGS: '{{if eq .DEV "true"}}-buildvcs=false -gcflags=all="-l"{{else}}-tags production -trimpath -buildvcs=false -ldflags="-w -s"{{end}}'
+  BUILD_FLAGS: '{{if eq .DEV "true"}}-buildvcs=false -gcflags=all="-l" -ldflags="{{.VERSION_FLAG}}"{{else}}-tags production -trimpath -buildvcs=false -ldflags="-w -s {{.VERSION_FLAG}}"{{end}}'
 
 env:
   CGO_ENABLED: '1'
@@ -53,7 +57,7 @@ tasks:
       - task: frontend
         vars: {DEV: '{{.DEV}}'}
       - task: host
-        vars: {DEV: '{{.DEV}}'}
+        vars: {DEV: '{{.DEV}}', VERSION: '{{.VERSION}}'}
     cmds:
       - go build {{.BUILD_FLAGS}} -o "{{.BIN_DIR}}/{{.APP_NAME}}{{.EXE}}" .
 

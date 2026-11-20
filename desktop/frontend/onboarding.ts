@@ -69,7 +69,7 @@ function renderTools() {
       name.className = "name";
       name.textContent = t.name;
       const label = document.createElement("span");
-      label.className = "state" + (t.installed ? " ok" : t.label === "non disponible" ? " ko" : "");
+      label.className = "state " + t.status;
       label.textContent = t.label;
       li.append(name, label);
       return li;
@@ -83,10 +83,15 @@ function renderTools() {
   $<HTMLButtonElement>("tools-next").disabled = !state.tools_ready || installing;
 }
 
+// toolsError shows « <message> — Réessayer » under the tools ("" hides it).
+function toolsError(text: string) {
+  $("tools-error-text").textContent = text;
+  $("tools-error").hidden = text === "";
+}
+
 async function install() {
   installing = true;
-  setError("tools-error-text", "");
-  $("tools-error").hidden = true;
+  toolsError("");
   $("tools-progress").hidden = false;
   $("tools-progress-fill").style.width = "0%";
   $("tools-progress-text").textContent = "Préparation…";
@@ -94,8 +99,7 @@ async function install() {
   try {
     await Setup.InstallMissing();
   } catch (err) {
-    $("tools-error-text").textContent = message(err);
-    $("tools-error").hidden = false;
+    toolsError(message(err));
   } finally {
     installing = false;
     $("tools-progress").hidden = true;
@@ -111,12 +115,10 @@ Events.On(SetupProgress, (ev) => {
 
 $("tools-install").addEventListener("click", install);
 $("tools-retry").addEventListener("click", install);
-$("tools-recheck").addEventListener("click", () =>
-  busy($<HTMLButtonElement>("tools-recheck"), "Vérification…", refresh).catch((err) => {
-    $("tools-error-text").textContent = message(err);
-    $("tools-error").hidden = false;
-  }),
-);
+$("tools-recheck").addEventListener("click", () => {
+  toolsError("");
+  busy($<HTMLButtonElement>("tools-recheck"), "Vérification…", refresh).catch((err) => toolsError(message(err)));
+});
 $("tools-next").addEventListener("click", () => show("folder"));
 
 // --- 2. Dossier des films ---
@@ -127,13 +129,13 @@ function renderFolder() {
   // visible), they keep the slashes in place.
   $("folder-path").textContent = "‎" + state.films_dir + "‎";
   $("folder-path").title = state.films_dir;
+  setError("folder-error", state.films_dir_error);
 }
 
 $("folder-choose").addEventListener("click", async () => {
-  setError("folder-error", "");
   try {
-    await busy($<HTMLButtonElement>("folder-choose"), "Choisir…", () => Setup.ChooseFilmsDir());
-    await refresh();
+    const dir = await busy($<HTMLButtonElement>("folder-choose"), "Choisir…", () => Setup.ChooseFilmsDir());
+    if (dir !== "") await refresh();
   } catch (err) {
     setError("folder-error", message(err));
   }
@@ -141,7 +143,6 @@ $("folder-choose").addEventListener("click", async () => {
 $("folder-back").addEventListener("click", () => show("tools"));
 $("folder-next").addEventListener("click", async () => {
   if (!state) return;
-  setError("folder-error", "");
   try {
     await busy($<HTMLButtonElement>("folder-next"), "Vérification…", () => Setup.SetFilmsDir(state!.films_dir));
     await refresh();
@@ -153,6 +154,13 @@ $("folder-next").addEventListener("click", async () => {
 
 // --- 3. Compte OpenSubtitles ---
 
+// leaveAccount clears the password (never kept in the page) and goes on.
+function leaveAccount(to: Screen) {
+  $<HTMLInputElement>("account-pass").value = "";
+  setError("account-error", "");
+  show(to);
+}
+
 $("account-signup").addEventListener("click", (e) => {
   e.preventDefault();
   Browser.OpenURL(SIGNUP_URL);
@@ -162,30 +170,31 @@ $("account-form").addEventListener("submit", async (e) => {
   setError("account-error", "");
   const user = $<HTMLInputElement>("account-user").value;
   const pass = $<HTMLInputElement>("account-pass").value;
-  if (user.trim() === "" && pass === "" && state?.opensubtitles === "configured") {
-    show("ready");
-    return;
-  }
   try {
     await busy($<HTMLButtonElement>("account-next"), "Vérification…", () => Setup.SetOpenSubtitles(user, pass));
-    $<HTMLInputElement>("account-pass").value = "";
     await refresh();
-    show("ready");
+    leaveAccount("ready");
   } catch (err) {
     setError("account-error", message(err));
   }
 });
+$("account-back").addEventListener("click", () => leaveAccount("folder"));
 $("account-skip").addEventListener("click", async () => {
   setError("account-error", "");
   try {
     await Setup.Skip();
-    show("ready");
+    leaveAccount("ready");
   } catch (err) {
     setError("account-error", message(err));
   }
 });
 
 // --- 4. C'est prêt ---
+
+$("ready-back").addEventListener("click", () => {
+  setError("ready-error", "");
+  show("account");
+});
 
 $("ready-start").addEventListener("click", async () => {
   setError("ready-error", "");

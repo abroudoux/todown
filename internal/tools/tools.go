@@ -184,7 +184,8 @@ func download(ctx context.Context, t Tool, dst string, progress func(done, total
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		var opErr *net.OpError
-		if ctx.Err() == nil && errors.As(err, &opErr) {
+		// Only a failed dial (DNS lookup or connect) means no connection.
+		if ctx.Err() == nil && errors.As(err, &opErr) && opErr.Op == "dial" {
 			return fmt.Errorf("%s : %s (%w)", t.Name, OfflineMsg, err)
 		}
 		return fmt.Errorf("%s : téléchargement impossible : %w", t.Name, err)

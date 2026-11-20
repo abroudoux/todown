@@ -54,11 +54,21 @@ func NewSetup(emit func(name string, data any), pickDir func(title, start string
 	}
 }
 
+// ToolStatus is the state of a tool on the tools screen.
+type ToolStatus string
+
+const (
+	ToolInstalled   ToolStatus = "installed"
+	ToolMissing     ToolStatus = "missing"     // todown can download it
+	ToolUnavailable ToolStatus = "unavailable" // missing, no download yet
+)
+
 // ToolRow is one line of the tools screen.
 type ToolRow struct {
-	Name      string `json:"name"`
-	Installed bool   `json:"installed"`
-	Label     string `json:"label"` // « installé ✓ », « à installer » or « non disponible »
+	Name      string     `json:"name"`
+	Installed bool       `json:"installed"`
+	Status    ToolStatus `json:"status"`
+	Label     string     `json:"label"` // « installé ✓ », « à installer » or « non disponible »
 }
 
 // OnboardingState is what the onboarding screens show.
@@ -73,8 +83,11 @@ type OnboardingState struct {
 	ToolsMessage string `json:"tools_message"`
 	// FilmsDir is the films folder: the current one when it exists, else
 	// the proposal (todown in the videos folder of the OS).
-	FilmsDir      string `json:"films_dir"`
-	FilmsDirOK    bool   `json:"films_dir_ok"`
+	FilmsDir   string `json:"films_dir"`
+	FilmsDirOK bool   `json:"films_dir_ok"`
+	// FilmsDirError: the chosen folder is missing (unplugged disk…); it is
+	// shown as is, with this message, instead of the default.
+	FilmsDirError string `json:"films_dir_error"`
 	OpenSubtitles string `json:"opensubtitles"` // "configured", "skipped" or "missing"
 	// CanFinish: the tools are installed and the films folder usable.
 	CanFinish bool `json:"can_finish"`
@@ -120,21 +133,22 @@ func view(st setup.SetupState) OnboardingState {
 		ToolsReady:    true,
 		FilmsDir:      st.FilmsDir,
 		FilmsDirOK:    st.FilmsDirOK,
+		FilmsDirError: st.FilmsDirError,
 		OpenSubtitles: st.OpenSubtitles,
 	}
-	if !st.FilmsDirOK && st.DefaultFilmsDir != "" {
+	if !st.FilmsDirOK && st.FilmsDirError == "" && st.DefaultFilmsDir != "" {
 		v.FilmsDir = st.DefaultFilmsDir
 	}
 	var unavailable []string
 	for _, t := range st.Tools {
-		row := ToolRow{Name: t.Name, Installed: t.Installed, Label: "installé ✓"}
+		row := ToolRow{Name: t.Name, Installed: t.Installed, Status: ToolInstalled, Label: "installé ✓"}
 		switch {
 		case t.Installed:
 		case t.Installable:
-			row.Label = "à installer"
+			row.Status, row.Label = ToolMissing, "à installer"
 			v.CanInstall = true
 		default:
-			row.Label = "non disponible"
+			row.Status, row.Label = ToolUnavailable, "non disponible"
 			unavailable = append(unavailable, t.Name)
 		}
 		v.ToolsReady = v.ToolsReady && t.Installed
@@ -208,10 +222,16 @@ func (s *Setup) ChooseFilmsDir(ctx context.Context) (string, error) {
 }
 
 // SetOpenSubtitles checks the account with OpenSubtitles and stores it.
+// With both fields empty and an account already stored, it keeps that one.
 func (s *Setup) SetOpenSubtitles(ctx context.Context, user, pass string) error {
 	h, err := s.hostFor(ctx)
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(user) == "" && strings.TrimSpace(pass) == "" {
+		if st, err := h.SetupState(ctx); err == nil && st.OpenSubtitles == setup.OpenSubtitlesConfigured {
+			return nil
+		}
 	}
 	return h.SetOpenSubtitles(ctx, user, pass)
 }

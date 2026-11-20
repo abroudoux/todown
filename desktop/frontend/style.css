@@ -114,8 +114,8 @@ a:hover, .link:hover { text-decoration: underline; }
 .group > li + li { border-top: 1px solid var(--separator); }
 .group .name { font-weight: 500; }
 .group .state { color: var(--muted); }
-.group .state.ok { color: var(--ok); }
-.group .state.ko { color: var(--danger); }
+.group .state.installed { color: var(--ok); }
+.group .state.unavailable { color: var(--danger); }
 
 .row-field {
   display: flex;
@@ -188,6 +188,8 @@ input:focus {
 .error { color: var(--danger); }
 [hidden] { display: none !important; }
 
+footer .spacer { flex: 1; }
+
 footer {
   display: flex;
   justify-content: flex-end;
@@ -205,6 +207,7 @@ footer {
   border-radius: 7px;
   padding: 5px 14px;
   min-width: 84px;
+  white-space: nowrap;
   box-shadow: 0 1px 1px rgba(0, 0, 0, 0.04);
   cursor: default;
 }

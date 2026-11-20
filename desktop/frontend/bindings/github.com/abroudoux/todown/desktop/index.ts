@@ -6,6 +6,10 @@ export {
     Setup
 };
 
+export {
+    ToolStatus
+} from "./models.js";
+
 export type {
     OnboardingState,
     Progress,

@@ -151,7 +151,8 @@ func TestStateTools(t *testing.T) {
 	if st.ToolsReady || !st.CanInstall || st.ToolsMessage != "" || st.CanFinish {
 		t.Fatalf("état: %+v", st)
 	}
-	if st.Tools[0].Label != "à installer" || st.Tools[1].Label != "installé ✓" {
+	if st.Tools[0].Label != "à installer" || st.Tools[1].Label != "installé ✓" ||
+		st.Tools[0].Status != ToolMissing || st.Tools[1].Status != ToolInstalled {
 		t.Fatalf("lignes: %+v", st.Tools)
 	}
 
@@ -159,7 +160,7 @@ func TestStateTools(t *testing.T) {
 	h.state.Tools[0].Installable = false
 	st, _ = s.State(ctx)
 	want := "ffmpeg n'est pas encore disponible au téléchargement pour cette plateforme — installe-le puis réessaie"
-	if st.CanInstall || st.ToolsMessage != want {
+	if st.CanInstall || st.ToolsMessage != want || st.Tools[0].Status != ToolUnavailable {
 		t.Fatalf("CanInstall=%v message=%q", st.CanInstall, st.ToolsMessage)
 	}
 	h.state.Tools[1].Installed = false
@@ -180,8 +181,15 @@ func TestStateProposesFilmsDir(t *testing.T) {
 	}
 	// An existing folder (e.g. set up by the CLI) is kept.
 	h.state.FilmsDirOK = true
-	if st, _ := s.State(ctx); st.FilmsDir != "/home/films" || !st.FilmsDirOK {
+	if st, _ := s.State(ctx); st.FilmsDir != "/home/films" || !st.FilmsDirOK || st.FilmsDirError != "" {
 		t.Fatalf("dossier existant: %+v", st)
+	}
+	// The chosen folder is on an unplugged disk: shown with why, not
+	// silently replaced by the default.
+	h.state.FilmsDir, h.state.FilmsDirOK = "/Volumes/Disque/films", false
+	h.state.FilmsDirError = "dossier des films introuvable : /Volumes/Disque/films (disque débranché ?)"
+	if st, _ := s.State(ctx); st.FilmsDir != "/Volumes/Disque/films" || st.FilmsDirOK || st.FilmsDirError != h.state.FilmsDirError {
+		t.Fatalf("dossier débranché: %+v", st)
 	}
 }
 
@@ -245,6 +253,16 @@ func TestOpenSubtitlesOptional(t *testing.T) {
 	if err := s.SetOpenSubtitles(ctx, "moi", "faux"); err == nil {
 		t.Fatal("mauvais mot de passe accepté")
 	}
+	// Empty fields without an account: checked by the host (refused).
+	if err := s.SetOpenSubtitles(ctx, "", ""); err == nil {
+		t.Fatal("champs vides acceptés sans compte")
+	}
+	// Empty fields with an account already stored: keep it and go on.
+	h.state.OpenSubtitles = setup.OpenSubtitlesConfigured
+	if err := s.SetOpenSubtitles(ctx, " ", ""); err != nil {
+		t.Fatalf("compte déjà configuré, champs vides: %v", err)
+	}
+	h.state.OpenSubtitles = setup.OpenSubtitlesMissing
 	if err := s.Skip(ctx); err != nil || !h.skipped {
 		t.Fatalf("Passer: %v", err)
 	}

@@ -368,3 +368,19 @@ func TestInstallOffline(t *testing.T) {
 		t.Fatalf("erreur: %v", err)
 	}
 }
+
+func TestInstallResetIsNotOffline(t *testing.T) {
+	isolate(t)
+	// The server is reached, then resets the connection: a network error,
+	// but not "no connection".
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, _ := w.(http.Hijacker).Hijack()
+		conn.(*net.TCPConn).SetLinger(0) // RST instead of FIN
+		conn.Close()
+	}))
+	defer srv.Close()
+	err := Install(context.Background(), Tool{Name: "ffmpeg", URL: srv.URL, SHA256: "ab", Bin: "ffmpeg"}, nil)
+	if err == nil || strings.Contains(err.Error(), OfflineMsg) {
+		t.Fatalf("erreur: %v", err)
+	}
+}
