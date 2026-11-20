@@ -151,7 +151,7 @@ func (c *Core) PauseAll(pause bool) error {
 		return err
 	}
 	if c.eng != nil {
-		c.lastPaused = pause
+		c.lastPaused.Store(pause)
 	}
 	return nil
 }

@@ -138,6 +138,7 @@ func (c *Core) addTorrent(api *yts.Client, movie *yts.Movie, t *yts.Torrent, j *
 	if c.eng != nil {
 		h, err := c.addSource(*j)
 		if err != nil {
+			dropSource(*j)
 			return err
 		}
 		if h != "" {
@@ -146,6 +147,7 @@ func (c *Core) addTorrent(api *yts.Client, movie *yts.Movie, t *yts.Torrent, j *
 		_ = c.eng.SetUploadLimit(j.Hash, c.UploadKBps) // non-fatal: the download runs anyway
 	}
 	if err := jobs.Add(*j); err != nil {
+		dropSource(*j)
 		return err
 	}
 	c.wake()

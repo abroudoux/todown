@@ -25,7 +25,7 @@ func (c *Core) Run(ctx context.Context) error {
 		return ErrNoEngine
 	}
 	defer c.awake.set(false)
-	c.lastPaused = jobs.Paused()
+	c.lastPaused.Store(jobs.Paused())
 	for {
 		pending, err := c.step(ctx)
 		if ctx.Err() != nil {
@@ -58,9 +58,9 @@ func (c *Core) step(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	paused := jobs.Paused()
-	if paused != c.lastPaused {
+	if paused != c.lastPaused.Load() {
 		if err := c.applyPause(paused); err == nil {
-			c.lastPaused = paused
+			c.lastPaused.Store(paused)
 		}
 	}
 

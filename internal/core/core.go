@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/abroudoux/todown/internal/config"
@@ -59,7 +60,7 @@ type Core struct {
 
 	// Run's state.
 	unreachableSince time.Time
-	lastPaused       bool
+	lastPaused       atomic.Bool // global pause last applied to the engine
 }
 
 // New builds a Core. eng may be nil when the engine lives in another
