@@ -15,3 +15,7 @@ desktop/frontend/node_modules/
 
 # espace de travail des agents
 .superpowers/
+
+# archives ffmpeg locales
+/dist-tools/
+/.build-ffmpeg/

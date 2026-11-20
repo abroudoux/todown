@@ -25,6 +25,13 @@ var supported = map[string]bool{
 	"linux/arm64":   true,
 }
 
+// checksums maps an archive file name to its SHA-256 (hex). It is rewritten
+// by `go run ./scripts/update-manifest SHA256SUMS` once the release exists.
+var checksums = map[string]string{
+	// BEGIN CHECKSUMS
+	// END CHECKSUMS
+}
+
 // Manifest returns the tools to install on goos/goarch, or nil when the
 // platform is not supported. SHA256 stays empty until the archives are
 // published: Install refuses a tool without checksum.
@@ -38,12 +45,13 @@ func Manifest(goos, goarch string) []Tool {
 	}
 	var out []Tool
 	for _, name := range []string{"ffmpeg", "ffprobe"} {
+		file := fmt.Sprintf("%s-%s-%s-%s.%s", name, ffmpegVersion, goos, goarch, ext)
 		out = append(out, Tool{
 			Name:    name,
 			Version: ffmpegVersion,
-			URL: fmt.Sprintf("%s/tools-ffmpeg-%s/%s-%s-%s-%s.%s",
-				releaseBase, ffmpegVersion, name, ffmpegVersion, goos, goarch, ext),
-			Bin: name + exe,
+			URL:     fmt.Sprintf("%s/tools-ffmpeg-%s/%s", releaseBase, ffmpegVersion, file),
+			SHA256:  checksums[file],
+			Bin:     name + exe,
 		})
 	}
 	return out

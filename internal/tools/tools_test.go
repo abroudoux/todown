@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -312,5 +313,42 @@ func TestManifest(t *testing.T) {
 	}
 	if Manifest("plan9", "mips") != nil {
 		t.Fatal("nil attendu")
+	}
+}
+
+func TestManifestCoversPlatforms(t *testing.T) {
+	platforms := []struct{ goos, goarch string }{
+		{"darwin", "arm64"}, {"darwin", "amd64"}, {"windows", "amd64"},
+		{"linux", "amd64"}, {"linux", "arm64"},
+	}
+	hex64 := regexp.MustCompile(`^[0-9a-f]{64}$`)
+	missing := 0
+	for _, p := range platforms {
+		m := Manifest(p.goos, p.goarch)
+		if len(m) != 2 || m[0].Name != "ffmpeg" || m[1].Name != "ffprobe" {
+			t.Fatalf("%s/%s : ffmpeg et ffprobe attendus, obtenu %+v", p.goos, p.goarch, m)
+		}
+		ext, exe := "tar.xz", ""
+		if p.goos == "windows" {
+			ext, exe = "zip", ".exe"
+		}
+		for _, tool := range m {
+			wantURL := "https://github.com/abroudoux/todown/releases/download/tools-ffmpeg-7.1/" +
+				tool.Name + "-7.1-" + p.goos + "-" + p.goarch + "." + ext
+			if tool.URL != wantURL {
+				t.Errorf("%s/%s %s : URL %q, attendu %q", p.goos, p.goarch, tool.Name, tool.URL, wantURL)
+			}
+			if tool.Bin != tool.Name+exe {
+				t.Errorf("%s/%s %s : Bin %q", p.goos, p.goarch, tool.Name, tool.Bin)
+			}
+			if tool.SHA256 == "" {
+				missing++
+			} else if !hex64.MatchString(tool.SHA256) {
+				t.Errorf("%s/%s %s : empreinte invalide %q", p.goos, p.goarch, tool.Name, tool.SHA256)
+			}
+		}
+	}
+	if missing > 0 {
+		t.Skip("empreintes SHA-256 pas encore publiées : lance `go run ./scripts/update-manifest SHA256SUMS` après la release tools-ffmpeg-7.1")
 	}
 }
