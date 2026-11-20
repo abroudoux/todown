@@ -5,7 +5,8 @@
 import { Events } from "@wailsio/runtime";
 import { Todown, type MainView, type Preview, type Row } from "./bindings/github.com/abroudoux/todown/desktop";
 import { MenuAdd, MenuDeleteSelection } from "./bindings/events";
-import { Selection, toggleKey } from "./selection";
+import { Selection, isContextClick, toggleKey } from "./selection";
+import { guardDrops, textIntoField } from "./nodrop";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -70,10 +71,17 @@ function rowById(hash: string): Row | undefined {
   return (view?.rows ?? []).find((r) => r.hash === hash);
 }
 
+let shownRows = "";
+
 function renderRows() {
   const rows = view?.rows ?? [];
   const list = $("downloads");
   selection.setIds(rows.map((r) => r.hash));
+  // Unchanged rows are left alone, so a double-click, the hover or a
+  // context menu survive the polling.
+  const key = JSON.stringify(rows);
+  if (key === shownRows) return;
+  shownRows = key;
   $("downloads-loading").hidden = true;
   $("downloads-empty").hidden = rows.length > 0;
   list.hidden = rows.length === 0;
@@ -147,7 +155,7 @@ function rowOf(e: Event): HTMLElement | null {
 }
 
 $("downloads").addEventListener("mousedown", (e) => {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || isContextClick(e)) return; // Ctrl + click on macOS: the context menu
   const li = rowOf(e);
   if ((e.target as HTMLElement).closest("button")) return;
   if (!li) {
@@ -181,10 +189,22 @@ $("downloads").addEventListener("keydown", (e) => {
 
 // --- Removal (one confirmation for the whole selection) ---
 
+// confirming: a confirmation is being prepared or shown (a second ⌫ does
+// nothing).
+let confirming = false;
+
 async function requestDelete() {
   const hashes = selection.list();
-  if (hashes.length === 0 || anyDialogOpen()) return;
-  const c = await Todown.ConfirmDelete(hashes.length);
+  if (hashes.length === 0 || anyDialogOpen() || confirming) return;
+  confirming = true;
+  let c;
+  try {
+    c = await Todown.ConfirmDelete(hashes.length);
+  } catch (err) {
+    confirming = false;
+    alertError(err);
+    return;
+  }
   $("confirm-title").textContent = c.title;
   $("confirm-message").textContent = c.message;
   $("confirm-ok").textContent = c.button;
@@ -195,6 +215,7 @@ async function requestDelete() {
   d.addEventListener(
     "close",
     () => {
+      confirming = false;
       if (d.returnValue === "ok") act(() => Todown.Delete(hashes));
       $("downloads").focus();
     },
@@ -221,11 +242,12 @@ $("downloads").addEventListener("contextmenu", (e) => {
   const r = rowById(hash);
   if (!r || !view) return;
   const items: (null | [string, () => void])[] = [];
-  if (r.can_play) items.push(["Lire", () => act(() => Todown.Play(hash))]);
+  const t = view.texts;
+  if (r.can_play) items.push([t.play, () => act(() => Todown.Play(hash))]);
   items.push([view.reveal_label, () => act(() => Todown.Reveal(hash))]);
   if (r.can_toggle) items.push([r.toggle_label, () => act(() => Todown.Pause(hash, !r.paused))]);
   items.push(null);
-  items.push([selection.size > 1 ? "Retirer la sélection…" : "Retirer…", () => requestDelete()]);
+  items.push([selection.size > 1 ? t.remove_selection : t.remove, () => requestDelete()]);
 
   const menu = $("row-menu");
   menu.replaceChildren(
@@ -310,9 +332,11 @@ async function refresh() {
   }
 }
 
-// Fast while the window is in front, slowly otherwise.
+// Fast while the window is in front, slowly otherwise, not at all while
+// it is hidden.
 function schedule() {
   window.clearTimeout(timer);
+  if (document.hidden) return;
   timer = window.setTimeout(
     async () => {
       await refresh();
@@ -324,6 +348,17 @@ function schedule() {
 window.addEventListener("focus", () => {
   refresh();
   schedule();
+});
+// Hidden window (closed to the menu bar): no polling; the Go keep-alive
+// and the engine check go on without it.
+document.addEventListener("visibilitychange", () => {
+  if (!started) return;
+  if (document.hidden) {
+    window.clearTimeout(timer);
+  } else {
+    refresh();
+    schedule();
+  }
 });
 
 // --- Add: link, then film or list ---
@@ -373,7 +408,7 @@ async function search() {
   if (busy || link.trim() === "") return;
   setText("link-error", "");
   $("link-hint").hidden = false;
-  setBusy("link-search", true, "Recherche…");
+  setBusy("link-search", true, view?.texts.searching ?? "…");
   $<HTMLInputElement>("link").disabled = true;
   try {
     preview = await Todown.Resolve(link);
@@ -443,7 +478,7 @@ $("versions").tabIndex = 0;
 async function download() {
   if (busy || !preview || version === "") return;
   setText("film-error", "");
-  setBusy("film-download", true, "Ajout…");
+  setBusy("film-download", true, view?.texts.adding ?? "…");
   try {
     await Todown.Add(preview.link, version);
     closeAdd();
@@ -489,7 +524,7 @@ async function importList() {
   const l = preview?.list;
   if (busy || !l) return;
   setText("list-error", "");
-  setBusy("list-import", true, "Lancement…");
+  setBusy("list-import", true, view?.texts.starting ?? "…");
   try {
     await Todown.ImportList(l.url, listParent);
     closeAdd();
@@ -543,13 +578,16 @@ function droppedLink(dt: DataTransfer): string {
   return first ?? dt.getData("text/plain").trim();
 }
 
+guardDrops();
+
 let dragDepth = 0;
+// usable: a link (or text), not a file.
 function canDrop(e: DragEvent) {
   const types = e.dataTransfer?.types ?? [];
-  return types.includes("text/uri-list") || types.includes("text/plain");
+  return !types.includes("Files") && (types.includes("text/uri-list") || types.includes("text/plain"));
 }
 document.addEventListener("dragenter", (e) => {
-  if (!started || !canDrop(e)) return;
+  if (!started || !canDrop(e) || textIntoField(e)) return;
   dragDepth++;
   $("drop-hint").hidden = anyDialogOpen();
 });
@@ -558,16 +596,14 @@ document.addEventListener("dragleave", () => {
   if (dragDepth === 0) $("drop-hint").hidden = true;
 });
 document.addEventListener("dragover", (e) => {
-  if (!started || !canDrop(e)) return;
-  e.preventDefault();
-  if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  if (e.dataTransfer) e.dataTransfer.dropEffect = started && canDrop(e) ? "copy" : "none";
 });
+// guardDrops already stops the browser default; here only a usable link,
+// once the onboarding is over, opens the add sheet.
 document.addEventListener("drop", (e) => {
   dragDepth = 0;
   $("drop-hint").hidden = true;
-  if (!started || !e.dataTransfer) return;
-  if ((e.target as HTMLElement).closest("input")) return; // dropped into the field: the field takes it
-  e.preventDefault();
+  if (!started || !e.dataTransfer || !canDrop(e) || textIntoField(e)) return;
   const link = droppedLink(e.dataTransfer);
   if (link === "") return;
   if (!anyDialogOpen() || $<HTMLDialogElement>("add-sheet").open) openAdd(link);
@@ -578,17 +614,22 @@ document.addEventListener("drop", (e) => {
 const missingSel = new Selection(() => paintMissing());
 let missingIds: string[] = [];
 
+let shownMissing = "";
+
 function renderMissing() {
   const m = view?.missing;
   const box = $("missing-list");
   if (!m) return;
   missingIds = (m.groups ?? []).flatMap((g) => (g.films ?? []).map((f) => f.id));
   missingSel.setIds(missingIds);
+  const key = JSON.stringify([m, busy]);
+  if (key === shownMissing) return;
+  shownMissing = key;
   box.replaceChildren(
     ...(m.groups ?? []).map((g) => {
       const section = el("section", "missing-group");
       const head = el("div", "missing-head");
-      const retry = el("button", "link", "Réessayer la liste");
+      const retry = el("button", "link", view!.texts.retry_list);
       retry.type = "button";
       retry.disabled = !m.can_retry || busy;
       retry.addEventListener("click", () => act(() => Todown.RetryList(g.url)));
@@ -644,6 +685,12 @@ $("missing").addEventListener("click", () => {
 });
 $("missing-clear").addEventListener("click", () => act(() => Todown.ClearMissing()));
 $("missing-ok").addEventListener("click", () => $<HTMLDialogElement>("missing-sheet").close());
+// Return is OK, the default button (as on macOS).
+$("missing-sheet").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  $<HTMLDialogElement>("missing-sheet").close();
+});
 
 // --- Keyboard and menus ---
 

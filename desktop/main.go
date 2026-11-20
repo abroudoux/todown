@@ -196,6 +196,9 @@ func main() {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	go setupService.keepAlive(ctx, PingEvery)
+	// An engine chosen in the settings takes over as soon as the host is
+	// idle, even with the window hidden.
+	go todownService.watchEngine(ctx, PingEvery)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

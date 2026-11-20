@@ -4,6 +4,9 @@ import "./style.css";
 import { Browser, Events } from "@wailsio/runtime";
 import { Setup, type SettingsView } from "./bindings/github.com/abroudoux/todown/desktop";
 import { SetupProgress } from "./bindings/events";
+import { guardDrops } from "./nodrop";
+
+guardDrops();
 
 const SIGNUP_URL = "https://www.opensubtitles.com/fr/users/sign_up";
 
@@ -106,6 +109,7 @@ function render() {
     }),
   );
   $("engine-note").textContent = v.engine_note;
+  setText("engine-pending", v.engine_pending);
 }
 
 $("films-dir-choose").addEventListener("click", async () => {
@@ -131,16 +135,16 @@ $("account-form").addEventListener("submit", async (e) => {
   const pass = $<HTMLInputElement>("account-pass");
   const button = $<HTMLButtonElement>("account-save");
   button.disabled = true;
-  button.textContent = "Vérification…";
+  button.textContent = view?.checking_text ?? "…";
   try {
     await Setup.SetOpenSubtitles($<HTMLInputElement>("account-user").value, pass.value);
-    setText("account-ok", "Compte vérifié et enregistré.");
+    setText("account-ok", view?.saved_text ?? "");
   } catch (err) {
     setText("account-error", message(err));
   } finally {
     pass.value = ""; // never kept in the page
     button.disabled = false;
-    button.textContent = "Vérifier et enregistrer";
+    button.textContent = view?.save_text ?? button.textContent;
     await refresh();
   }
 });
@@ -167,7 +171,7 @@ $("tools-reinstall").addEventListener("click", async () => {
   setText("tools-error", "");
   $("tools-progress").hidden = false;
   $("tools-progress-fill").style.width = "0%";
-  $("tools-progress-text").textContent = "Préparation…";
+  $("tools-progress-text").textContent = view?.prepare_text ?? "";
   render();
   try {
     await Setup.ReinstallTools();

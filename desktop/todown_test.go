@@ -28,12 +28,22 @@ type fakeCore struct {
 	deleted   []string
 	removedM  []string
 	deleteErr []string
+	restarts  int
+}
+
+// Restart is the host restarting: it then runs the configured engine.
+func (f *fakeCore) Restart(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.restarts++
+	f.status.Engine = f.status.EngineConfigured
+	return nil
 }
 
 func newFakeCore() *fakeCore {
 	return &fakeCore{
 		status: core.APIStatus{
-			Transmission: true, Engine: "embedded", OutDir: "/films",
+			Transmission: true, Engine: "embedded", EngineConfigured: "embedded", OutDir: "/films",
 			Downloads: []core.APIDownload{
 				{Hash: "dl", Name: "Husbands (1970)", State: "downloading", Progress: 0.5, Size: 2_000_000_000, Left: 1_000_000_000, Down: 1_500_000, Peers: 9, Seeders: 4, ETA: 3700, Job: &core.APIJobInfo{State: "pending"}},
 				{Hash: "done", Name: "Faces (1968)", State: "finished", Progress: 1, Size: 1_230_000_000, Job: &core.APIJobInfo{State: "done", Output: "/films/Faces (1968).mkv"}},
@@ -337,7 +347,7 @@ func TestStatusBarMessages(t *testing.T) {
 	if v, _ := s.Status(ctx); v.Message != "moteur de téléchargement arrêté" || v.EngineOK {
 		t.Fatalf("moteur arrêté: %q", v.Message)
 	}
-	f.status.Engine = "transmission"
+	f.status.Engine, f.status.EngineConfigured = "transmission", "transmission"
 	if v, _ := s.Status(ctx); !strings.HasPrefix(v.Message, "transmission-daemon arrêté") || v.EngineHelp != "transmission-daemon arrêté" {
 		t.Fatalf("transmission arrêté: %q / %q", v.Message, v.EngineHelp)
 	}
@@ -448,7 +458,7 @@ func TestPauseOneRow(t *testing.T) {
 }
 
 func TestFormat(t *testing.T) {
-	for n, want := range map[int64]string{0: "0 Ko", 999: "999 octets", 1000: "1 Ko", 512_400: "512 Ko", 1_000_000: "1 Mo", 12_340_000: "12,3 Mo", 1_234_000_000: "1,23 Go", 2_000_000_000: "2 Go", 1_500_000_000_000: "1,5 To"} {
+	for n, want := range map[int64]string{999_600: "1 Mo", 999_960_000: "1 Go", 999_499: "999 Ko", 0: "0 Ko", 999: "999 octets", 1000: "1 Ko", 512_400: "512 Ko", 1_000_000: "1 Mo", 12_340_000: "12,3 Mo", 1_234_000_000: "1,23 Go", 2_000_000_000: "2 Go", 1_500_000_000_000: "1,5 To"} {
 		if got := formatBytes(n); got != want {
 			t.Errorf("formatBytes(%d) = %q, attendu %q", n, got, want)
 		}
@@ -490,5 +500,58 @@ func TestShowSettings(t *testing.T) {
 	s.ShowSettings()
 	if shown != 1 {
 		t.Fatalf("réglages ouverts %d fois", shown)
+	}
+}
+
+// After an engine change, the host is restarted as soon as it is idle.
+func TestEngineSwitchWaitsForIdleHost(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	s, _ := newTodown(f)
+	f.status.EngineConfigured = "transmission"
+	f.status.Busy = true
+	v, err := s.Status(ctx)
+	if err != nil || f.restarts != 0 || v.EngineNote == "" {
+		t.Fatalf("occupé: redémarrages %d, note %q (%v)", f.restarts, v.EngineNote, err)
+	}
+	f.status.Busy = false
+	v, err = s.Status(ctx)
+	if err != nil || f.restarts != 1 || v.EngineNote != "" {
+		t.Fatalf("libre: redémarrages %d, note %q (%v)", f.restarts, v.EngineNote, err)
+	}
+	if _, err = s.Status(ctx); err != nil || f.restarts != 1 {
+		t.Fatalf("relancé deux fois: %d", f.restarts)
+	}
+	// The background check does the same while the window is hidden.
+	f.status.EngineConfigured = "embedded"
+	s.switchEngineIfIdle(ctx)
+	if f.restarts != 2 || f.status.Engine != "embedded" {
+		t.Fatalf("vérification de fond: %d %q", f.restarts, f.status.Engine)
+	}
+}
+
+func TestCoverMustBeHTTPS(t *testing.T) {
+	f := newFakeCore()
+	link := "https://letterboxd.com/film/x/"
+	for cover, want := range map[string]string{
+		"https://yts.mx/c.jpg": "https://yts.mx/c.jpg",
+		"http://yts.mx/c.jpg":  "",
+		"javascript:alert(1)":  "",
+		"file:///etc/passwd":   "",
+	} {
+		f.resolved[link] = core.APIResolved{Kind: "film", Film: &core.APIFilm{Title: "X", Cover: cover}}
+		s, _ := newTodown(f)
+		if p, _ := s.Resolve(context.Background(), link); p.Film.Cover != want {
+			t.Errorf("%q → %q", cover, p.Film.Cover)
+		}
+	}
+}
+
+func TestTextsFromGo(t *testing.T) {
+	v, _ := func() (MainView, error) { s, _ := newTodown(newFakeCore()); return s.Status(context.Background()) }()
+	x := v.Texts
+	if x.Play != "Lire" || x.Remove != "Retirer…" || x.RemoveSelection != "Retirer la sélection…" || x.RetryList != "Réessayer la liste" ||
+		x.Searching != "Recherche…" || x.Adding == "" || x.Starting == "" {
+		t.Fatalf("textes: %+v", x)
 	}
 }

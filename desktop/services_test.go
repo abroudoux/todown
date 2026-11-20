@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abroudoux/todown/internal/core"
 	"github.com/abroudoux/todown/internal/setup"
 	"github.com/abroudoux/todown/internal/tools"
 )
@@ -22,6 +23,17 @@ type fakeHost struct {
 	skipped     bool
 	pings       int
 	reinstalled bool
+	running     string // engine of the running host ("" = state.Engine)
+}
+
+func (f *fakeHost) Status(context.Context) (core.APIStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	run := f.running
+	if run == "" {
+		run = f.state.Engine
+	}
+	return core.APIStatus{Engine: run, EngineConfigured: f.state.Engine}, nil
 }
 
 func (f *fakeHost) SetupState(context.Context) (setup.SetupState, error) {

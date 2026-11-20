@@ -13,5 +13,5 @@
     "noUnusedLocals": true,
     "noImplicitReturns": true
   },
-  "include": ["onboarding.ts", "main.ts", "selection.ts", "settings.ts", "bindings"]
+  "include": ["onboarding.ts", "main.ts", "selection.ts", "settings.ts", "nodrop.ts", "bindings"]
 }

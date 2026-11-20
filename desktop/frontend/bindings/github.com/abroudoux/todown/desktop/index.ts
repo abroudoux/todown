@@ -28,6 +28,7 @@ export type {
     Row,
     SettingsTool,
     SettingsView,
+    Texts,
     ToolRow,
     Version
 } from "./models.js";

@@ -84,6 +84,13 @@ export interface MainView {
     "out_dir": string;
 
     /**
+     * EngineNote: a new engine was chosen and waits for the downloads in
+     * progress to finish ("" otherwise).
+     */
+    "engine_note": string;
+    "texts": Texts;
+
+    /**
      * Texts that depend on the platform.
      * tooltip of +
      */
@@ -318,12 +325,42 @@ export interface SettingsView {
     "tools_message": string;
     "can_reinstall": boolean;
     "reinstall_help": string;
+
+    /**
+     * chosen
+     */
     "engine": string;
     "engines": EngineOption[] | null;
+
+    /**
+     * EnginePending: the host still runs the previous engine.
+     */
+    "engine_pending": string;
     "engine_note": string;
+
+    /**
+     * Texts of the page.
+     */
+    "checking_text": string;
+    "saved_text": string;
+    "save_text": string;
+    "prepare_text": string;
     "autostart": boolean;
     "autostart_available": boolean;
     "autostart_note": string;
+}
+
+/**
+ * Texts are the fixed labels of the page that change with its state.
+ */
+export interface Texts {
+    "play": string;
+    "remove": string;
+    "remove_selection": string;
+    "retry_list": string;
+    "searching": string;
+    "adding": string;
+    "starting": string;
 }
 
 /**

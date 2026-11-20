@@ -49,9 +49,17 @@ type SettingsView struct {
 	CanReinstall  bool           `json:"can_reinstall"`
 	ReinstallHelp string         `json:"reinstall_help"`
 
-	Engine     string         `json:"engine"`
-	Engines    []EngineOption `json:"engines"`
-	EngineNote string         `json:"engine_note"`
+	Engine  string         `json:"engine"` // chosen
+	Engines []EngineOption `json:"engines"`
+	// EnginePending: the host still runs the previous engine.
+	EnginePending string `json:"engine_pending"`
+	EngineNote    string `json:"engine_note"`
+
+	// Texts of the page.
+	CheckingText string `json:"checking_text"`
+	SavedText    string `json:"saved_text"`
+	SaveText     string `json:"save_text"`
+	PrepareText  string `json:"prepare_text"`
 
 	Autostart          bool   `json:"autostart"`
 	AutostartAvailable bool   `json:"autostart_available"`
@@ -68,7 +76,11 @@ func (s *Setup) Settings(ctx context.Context) (SettingsView, error) {
 	if err != nil {
 		return SettingsView{}, err
 	}
-	return s.settingsView(st), nil
+	v := s.settingsView(st)
+	if run, err := h.Status(ctx); err == nil && run.Engine != "" && run.Engine != v.Engine {
+		v.EnginePending = EnginePendingNote
+	}
+	return v, nil
 }
 
 func (s *Setup) settingsView(st setup.SetupState) SettingsView {
@@ -88,7 +100,11 @@ func (s *Setup) settingsView(st setup.SetupState) SettingsView {
 			{Value: "embedded", Label: "Intégré (recommandé)", Help: "Télécharge dans todown, sans rien installer."},
 			{Value: "transmission", Label: "Transmission", Help: "Passe par transmission-daemon, à installer et lancer toi-même (TRANSMISSION_URL, TRANSMISSION_USER, TRANSMISSION_PASS)."},
 		},
-		EngineNote: "Le nouveau moteur est utilisé au prochain démarrage de todown : quitte l'app une fois les téléchargements terminés, puis rouvre-la. Les téléchargements en cours restent dans l'ancien moteur.",
+		EngineNote:   "todown change de moteur dès que plus rien n'est en cours ; les téléchargements en pause restent dans l'ancien moteur.",
+		CheckingText: "Vérification…",
+		SavedText:    "Compte vérifié et enregistré.",
+		SaveText:     "Vérifier et enregistrer",
+		PrepareText:  "Préparation…",
 	}
 	if v.Engine == "" {
 		v.Engine = "embedded"
@@ -136,7 +152,7 @@ func (s *Setup) settingsView(st setup.SetupState) SettingsView {
 			v.AutostartNote = "Non disponible sur ce système."
 		} else {
 			v.Autostart, v.AutostartAvailable = on, true
-			v.AutostartNote = "todown s'ouvre à l'ouverture de ta session, pour reprendre les téléchargements."
+			v.AutostartNote = "todown s'ouvre, avec sa fenêtre, à l'ouverture de ta session, pour reprendre les téléchargements."
 		}
 	}
 	return v

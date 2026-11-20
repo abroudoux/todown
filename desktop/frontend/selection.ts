@@ -11,6 +11,9 @@ export interface PointerMods {
 // toggles: ⌘ on macOS, Ctrl elsewhere (Ctrl + click is a right click on macOS).
 const isMac = /Mac/.test(navigator.platform) || /Macintosh/.test(navigator.userAgent);
 export const toggleKey = (e: PointerMods) => (isMac ? e.metaKey : e.ctrlKey);
+// isContextClick: Ctrl + click opens the context menu on macOS; it must not
+// change a multi-selection.
+export const isContextClick = (e: PointerMods) => isMac && e.ctrlKey;
 
 export class Selection {
   private ids: string[] = [];

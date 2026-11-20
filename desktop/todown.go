@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/abroudoux/todown/internal/client"
 	"github.com/abroudoux/todown/internal/core"
@@ -30,6 +29,8 @@ type todownHost interface {
 	Delete(ctx context.Context, hashes ...string) (core.DeleteResult, error)
 	RemoveMissing(ctx context.Context, ids ...string) error
 	ClearMissing(ctx context.Context) error
+	// Restart stops the host gracefully and starts it again (engine switch).
+	Restart(ctx context.Context) error
 }
 
 // Todown is the Wails service of the main window. Like Setup, it is a
@@ -47,6 +48,8 @@ type Todown struct {
 	home   string
 	// showSettings opens the settings window.
 	showSettings func()
+	// switching: an engine switch (host restart) is under way.
+	switching sync.Mutex
 }
 
 // NewTodown reaches the host through connect (shared with Setup).
@@ -71,11 +74,56 @@ func (s *Todown) Status(ctx context.Context) (MainView, error) {
 	if err != nil {
 		return MainView{}, err
 	}
+	if s.switchEngine(ctx, h, st) {
+		if st, err = h.Status(ctx); err != nil {
+			return MainView{}, err
+		}
+	}
 	m, err := h.Missing(ctx)
 	if err != nil {
 		return MainView{}, err
 	}
 	return mainView(st, m), nil
+}
+
+// switchEngine restarts the host when the engine chosen in the settings is
+// not the one it runs and it has nothing in progress: the new host starts
+// with the new engine. It reports whether the host was restarted.
+func (s *Todown) switchEngine(ctx context.Context, h todownHost, st core.APIStatus) bool {
+	if st.EngineConfigured == "" || st.EngineConfigured == st.Engine || st.Busy {
+		return false
+	}
+	if !s.switching.TryLock() {
+		return false
+	}
+	defer s.switching.Unlock()
+	return h.Restart(ctx) == nil
+}
+
+// switchEngineIfIdle is the same check without the window (it may be
+// hidden): main runs it with the keep-alive.
+func (s *Todown) switchEngineIfIdle(ctx context.Context) {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return
+	}
+	if st, err := h.Status(ctx); err == nil {
+		s.switchEngine(ctx, h, st)
+	}
+}
+
+// watchEngine runs switchEngineIfIdle every period until ctx ends.
+func (s *Todown) watchEngine(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.switchEngineIfIdle(ctx)
+		}
+	}
 }
 
 // Missing is the « Non téléchargés » sheet alone.
@@ -167,7 +215,7 @@ func (s *Todown) Resolve(ctx context.Context, link string) (Preview, error) {
 	case r.Film != nil:
 		f := r.Film
 		fp := &FilmPreview{
-			Title: f.Title, Cover: f.Cover, Versions: []Version{},
+			Title: f.Title, Cover: httpsOnly(f.Cover), Versions: []Version{},
 			Hint: "Choisis une version. Les sous-titres FR et EN seront ajoutés automatiquement.",
 		}
 		if f.Year > 0 {
@@ -193,6 +241,14 @@ func (s *Todown) Resolve(ctx context.Context, link string) (Preview, error) {
 		}
 	}
 	return p, nil
+}
+
+// httpsOnly keeps a cover link only when it is https (the page loads it).
+func httpsOnly(link string) string {
+	if u, err := url.Parse(link); err == nil && u.Scheme == "https" && u.Host != "" {
+		return link
+	}
+	return ""
 }
 
 func filmsCount(n int) string {
@@ -382,18 +438,10 @@ func (s *Todown) OpenFilmsDir(ctx context.Context) error {
 	return s.open(st.OutDir)
 }
 
-// revealInFileManager selects path in the Finder or the Explorer; on Linux
-// it opens the folder holding it.
+// revealInFileManager shows path in the file manager (revealCommand is
+// per platform).
 func revealInFileManager(path string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", "-R", path)
-	case "windows":
-		cmd = exec.Command("explorer", "/select,"+path) // not tried on Windows
-	default:
-		cmd = exec.Command("xdg-open", filepath.Dir(path))
-	}
+	cmd := revealCommand(path)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

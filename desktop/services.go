@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/abroudoux/todown/internal/core"
 	"github.com/abroudoux/todown/internal/setup"
 	"github.com/abroudoux/todown/internal/tools"
 )
@@ -32,6 +33,8 @@ type setupHost interface {
 	ClearOpenSubtitles(ctx context.Context) error
 	SetEngine(ctx context.Context, engine string) error
 	ReinstallTools(ctx context.Context, progress func(tool string, done, total int64)) error
+	// Status tells the engine the host runs (settings).
+	Status(ctx context.Context) (core.APIStatus, error)
 	Ping(ctx context.Context) error
 }
 

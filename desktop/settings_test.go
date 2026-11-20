@@ -162,3 +162,22 @@ func TestSettingsAutostart(t *testing.T) {
 		t.Fatal("sans gestionnaire: disponible")
 	}
 }
+
+// The chosen engine shows at once; while the host still runs the old one,
+// the settings say when the new one takes over.
+func TestSettingsEnginePending(t *testing.T) {
+	h := configured()
+	s, _ := newSettings(h)
+	if v, _ := s.Settings(context.Background()); v.EnginePending != "" {
+		t.Fatalf("rien en attente: %q", v.EnginePending)
+	}
+	s.SetEngine(context.Background(), "transmission")
+	h.running = "embedded"
+	v, _ := s.Settings(context.Background())
+	if v.Engine != "transmission" || v.EnginePending != "Le nouveau moteur prendra le relais dès que les téléchargements en cours seront terminés." {
+		t.Fatalf("en attente: %q %q", v.Engine, v.EnginePending)
+	}
+	if !strings.Contains(v.AutostartNote, "fenêtre") {
+		t.Fatalf("note démarrage: %q", v.AutostartNote)
+	}
+}

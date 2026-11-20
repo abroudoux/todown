@@ -75,6 +75,11 @@ type MainView struct {
 	EngineHelp string `json:"engine_help"`
 
 	OutDir string `json:"out_dir"`
+	// EngineNote: a new engine was chosen and waits for the downloads in
+	// progress to finish ("" otherwise).
+	EngineNote string `json:"engine_note"`
+
+	Texts Texts `json:"texts"`
 
 	// Texts that depend on the platform.
 	AddHelp     string `json:"add_help"`     // tooltip of +
@@ -89,6 +94,30 @@ type MainView struct {
 	MissingHelp  string      `json:"missing_help"`
 	Missing      MissingView `json:"missing"`
 }
+
+// Texts are the fixed labels of the page that change with its state.
+type Texts struct {
+	Play            string `json:"play"`
+	Remove          string `json:"remove"`
+	RemoveSelection string `json:"remove_selection"`
+	RetryList       string `json:"retry_list"`
+	Searching       string `json:"searching"`
+	Adding          string `json:"adding"`
+	Starting        string `json:"starting"`
+}
+
+var texts = Texts{
+	Play:            "Lire",
+	Remove:          "Retirer…",
+	RemoveSelection: "Retirer la sélection…",
+	RetryList:       "Réessayer la liste",
+	Searching:       "Recherche…",
+	Adding:          "Ajout…",
+	Starting:        "Lancement…",
+}
+
+// EnginePendingNote is shown while the host still runs the old engine.
+const EnginePendingNote = "Le nouveau moteur prendra le relais dès que les téléchargements en cours seront terminés."
 
 // Confirm is the confirmation of a removal.
 type Confirm struct {
@@ -139,6 +168,7 @@ func mainView(s core.APIStatus, m core.APIMissingReport) MainView {
 		EngineOK:   s.Transmission,
 		OutDir:     s.OutDir,
 		Missing:    missingView(m),
+		Texts:      texts,
 
 		AddHelp:       "Ajouter un film ou une liste depuis un lien Letterboxd (" + shortcut("N") + ")",
 		AddHint:       "Colle (" + shortcut("V") + ") le lien d'un film, d'une liste ou d'une watchlist Letterboxd. Tu peux aussi glisser un lien sur la fenêtre.",
@@ -176,6 +206,10 @@ func mainView(s core.APIStatus, m core.APIMissingReport) MainView {
 		v.Message = "tout est en pause"
 	default:
 		v.Message = "suivi en cours"
+	}
+
+	if s.EngineConfigured != "" && s.EngineConfigured != s.Engine {
+		v.EngineNote = EnginePendingNote
 	}
 
 	v.MissingCount = len(m.Missing)
@@ -351,17 +385,25 @@ func formatBytes(n int64) string {
 		size     float64
 		decimals int
 	}{{"Ko", 1e3, 0}, {"Mo", 1e6, 1}, {"Go", 1e9, 2}, {"To", 1e12, 2}}
-	u := units[0]
-	for _, x := range units {
-		if float64(n) >= x.size {
-			u = x
-		}
+	i := 0
+	for i+1 < len(units) && float64(n) >= units[i+1].size {
+		i++
 	}
+	// 999 600 octets round to 1000 Ko: that is 1 Mo.
+	for i+1 < len(units) && roundTo(float64(n)/units[i].size, units[i].decimals) >= 1000 {
+		i++
+	}
+	u := units[i]
 	s := strconv.FormatFloat(float64(n)/u.size, 'f', u.decimals, 64)
 	if strings.Contains(s, ".") {
 		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
 	}
 	return strings.Replace(s, ".", ",", 1) + " " + u.name
+}
+
+func roundTo(x float64, decimals int) float64 {
+	p := math.Pow(10, float64(decimals))
+	return math.Round(x*p) / p
 }
 
 func formatRate(n int64) string {
