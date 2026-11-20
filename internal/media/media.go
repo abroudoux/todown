@@ -1,16 +1,17 @@
 // Package media handles the post-download steps: locating the video file,
-// syncing subtitles with ffsubsync and remuxing everything into an MKV with ffmpeg.
+// syncing subtitles on the audio and remuxing everything into an MKV with ffmpeg.
 package media
 
 import (
 	"bytes"
-	"errors"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/abroudoux/todown/internal/subsync"
 	"github.com/abroudoux/todown/internal/tools"
 )
 
@@ -57,39 +58,14 @@ func FindVideo(path string) (string, error) {
 	return best, nil
 }
 
-// ErrNoSyncTool means ffsubsync is not installed.
-var ErrNoSyncTool = errors.New("ffsubsync introuvable (installe-le avec: pipx install ffsubsync)")
-
-// SyncTool returns the path of the ffsubsync executable.
-func SyncTool() (string, error) {
-	if p, err := exec.LookPath("ffsubsync"); err == nil {
-		return p, nil
-	}
-	home, _ := os.UserHomeDir()
-	p := filepath.Join(home, ".local", "bin", "ffsubsync")
-	if _, err := os.Stat(p); err == nil {
-		return p, nil
-	}
-	return "", ErrNoSyncTool
-}
-
 // Sync aligns subtitle srt on the audio of video and writes the result to out.
-func Sync(video, srt, out string) error {
-	tool, err := SyncTool()
+// A Result.Score of 0 means no reliable alignment was found and out is a copy of srt.
+func Sync(ctx context.Context, video, srt, out string) (subsync.Result, error) {
+	ffmpeg, err := tools.Path("ffmpeg")
 	if err != nil {
-		return err
+		return subsync.Result{}, err
 	}
-	cmd := exec.Command(tool, video, "-i", srt, "-o", out)
-	var stderr bytes.Buffer
-	cmd.Stdout = &stderr
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("ffsubsync: %w\n%s", err, tail(stderr.String(), 5))
-	}
-	if _, err := os.Stat(out); err != nil {
-		return fmt.Errorf("ffsubsync n'a pas produit de fichier: %w", err)
-	}
-	return nil
+	return subsync.Sync(ctx, ffmpeg, video, srt, out)
 }
 
 // Track is a subtitle file to embed in the MKV.

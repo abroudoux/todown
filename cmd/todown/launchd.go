@@ -76,7 +76,7 @@ func writeAgent(label string, args []string, schedule string) (string, []string,
 
 	env := map[string]string{
 		"HOME": home,
-		// launchd's default PATH lacks Homebrew (ffmpeg) and pipx (ffsubsync).
+		// launchd's default PATH lacks Homebrew (ffmpeg) and ~/.local/bin.
 		"PATH": strings.Join([]string{
 			filepath.Dir(exe), "/opt/homebrew/bin", "/usr/local/bin",
 			filepath.Join(home, ".local", "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin",

@@ -108,7 +108,7 @@ func downloadCmd(args []string) int {
 
 Un processus en arrière-plan attend la fin du téléchargement (même plusieurs
 jours, terminal fermé), puis crée <dossier>/<Titre (Année)>/<Titre (Année)>.mkv
-avec les sous-titres FR et EN synchronisés (OpenSubtitles + ffsubsync).
+avec les sous-titres FR et EN synchronisés (OpenSubtitles, calés sur l'audio).
 
 Par défaut, pas de partage: l'envoi est limité pendant le téléchargement,
 le torrent s'arrête dès qu'il est complet et ses fichiers bruts sont supprimés

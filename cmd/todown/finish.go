@@ -150,10 +150,6 @@ func subtitles(ctx context.Context, j job, video, base string) []media.Track {
 		warn("sous-titres ignorés: %v (crée une clé sur https://www.opensubtitles.com/consumers)", err)
 		return nil
 	}
-	if _, err := media.SyncTool(); err != nil {
-		warn("synchronisation impossible: %v (les sous-titres seront intégrés tels quels)", err)
-	}
-
 	hash, err := opensubtitles.Hash(video)
 	if err != nil {
 		hash = ""
@@ -216,14 +212,16 @@ func subtitle(ctx context.Context, osc *opensubtitles.Client, j job, lang langua
 		} else {
 			step(fmt.Sprintf("synchronisation %s sur l'audio (%s)", lang.title, s.Release))
 		}
-		if err := media.Sync(video, raw, final); err != nil {
-			if !errors.Is(err, media.ErrNoSyncTool) {
-				warn("synchronisation %s échouée, sous-titres gardés tels quels: %v", lang.title, firstLine(err))
-			}
+		res, err := media.Sync(ctx, video, raw, final)
+		if err != nil {
+			warn("synchronisation %s échouée, sous-titres gardés tels quels: %v", lang.title, firstLine(err))
 			if err := os.Rename(raw, final); err != nil {
 				return "", err
 			}
 			return final, nil
+		}
+		if res.Score == 0 {
+			step(fmt.Sprintf("sous-titres %s: pas de calage fiable sur l'audio, gardés tels quels", lang.title))
 		}
 		os.Remove(raw)
 		return final, nil
