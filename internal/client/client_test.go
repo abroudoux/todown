@@ -1,0 +1,169 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/zalando/go-keyring"
+
+	"github.com/abroudoux/todown/internal/config"
+	"github.com/abroudoux/todown/internal/core"
+	"github.com/abroudoux/todown/internal/engine/enginetest"
+	"github.com/abroudoux/todown/internal/server"
+)
+
+// TestMain doubles as the host executable: Spawn runs `<exe> __serve`, and
+// in the tests <exe> is this test binary. It then serves a Core over an
+// in-memory engine, in the temp state folder of the test (environment).
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "__serve" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		c := core.New(config.Load(), enginetest.New())
+		c.Notify = func(string, string) {}
+		s := &server.Server{Core: c, IdleAfter: 30 * time.Second, Logf: func(f string, a ...any) { fmt.Printf(f+"\n", a...) }}
+		if err := s.Serve(ctx); err != nil {
+			fmt.Println("erreur:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func isolate(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("APPDATA", filepath.Join(home, "AppData"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	t.Setenv("TODOWN_STATE_DIR", t.TempDir())
+	t.Setenv("TODOWN_DOWNLOAD_DIR", t.TempDir())
+	t.Setenv("TODOWN_NO_NOTIFY", "1")
+	keyring.MockInit()
+}
+
+// killHost stops the host started by a test.
+func killHost(t *testing.T) {
+	t.Helper()
+	info, err := server.ReadInfo()
+	if err != nil || info.PID == os.Getpid() {
+		return
+	}
+	if p, err := os.FindProcess(info.PID); err == nil {
+		p.Signal(os.Interrupt)
+		for range 100 { // serve.json goes when it has stopped
+			if _, err := os.Stat(server.InfoPath()); err != nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		p.Kill()
+	}
+}
+
+func TestClientStartsServerWhenAbsent(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	c, err := Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := server.ReadInfo()
+	if err != nil || info.PID == os.Getpid() || info.PID == 0 {
+		t.Fatalf("l'hôte doit tourner dans un autre processus: %+v %v", info, err)
+	}
+	if err := c.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Status(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Un second client trouve le même hôte sans en lancer un autre.
+	started := false
+	old := StartHost
+	StartHost = func() error { started = true; return nil }
+	defer func() { StartHost = old }()
+	c2, err := Connect(ctx)
+	if err != nil || started {
+		t.Fatalf("second Connect: %v (lancement: %v)", err, started)
+	}
+	if c2.Port() != c.Port() {
+		t.Fatal("le second client doit joindre le même hôte")
+	}
+}
+
+func TestDialIgnoresStaleInfo(t *testing.T) {
+	isolate(t)
+	// serve.json of a host gone: its port answers nothing.
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	os.MkdirAll(filepath.Dir(server.InfoPath()), 0o755)
+	os.WriteFile(server.InfoPath(), []byte(fmt.Sprintf(`{"port":%d,"token":"x","pid":999999}`, port)), 0o600)
+
+	start := time.Now()
+	if _, err := Dial(context.Background()); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("Dial = %v, ErrNotRunning attendu", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatal("un serve.json périmé doit être écarté vite")
+	}
+}
+
+func TestConnectGivesUpAfterTimeout(t *testing.T) {
+	isolate(t)
+	oldStart, oldTimeout := StartHost, StartTimeout
+	StartHost = func() error { return nil } // never comes up
+	StartTimeout = 300 * time.Millisecond
+	defer func() { StartHost, StartTimeout = oldStart, oldTimeout }()
+	if _, err := Connect(context.Background()); err == nil {
+		t.Fatal("Connect doit échouer quand l'hôte ne démarre pas")
+	}
+}
+
+func TestClientErrorsCarryServerMessage(t *testing.T) {
+	isolate(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := core.New(config.Config{FilmsDir: t.TempDir()}, enginetest.New())
+	c.Notify = func(string, string) {}
+	done := make(chan error, 1)
+	go func() { done <- (&server.Server{Core: c}).Serve(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	var cl *Client
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var err error
+		if cl, err = Dial(ctx); err == nil {
+			break
+		}
+	}
+	if cl == nil {
+		t.Fatal("hôte injoignable")
+	}
+	_, err := cl.Call(ctx, "POST", "list-import", map[string]string{"link": "https://example.com/x"})
+	var e *Error
+	if !errors.As(err, &e) || e.Msg == "" {
+		t.Fatalf("erreur = %#v", err)
+	}
+	raw, err := cl.Call(ctx, "POST", "delete-many", map[string]any{"hashes": []string{"dddd"}})
+	if err != nil || string(raw) != "{\"deleted\":1,\"errors\":[]}\n" {
+		t.Fatalf("delete-many = %s %v", raw, err)
+	}
+}

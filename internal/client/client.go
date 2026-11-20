@@ -1,0 +1,349 @@
+// Package client talks to todown's host process (package server): the CLI
+// and the desktop app are its clients. Connect starts the host when none
+// answers.
+package client
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"strconv"
+	"time"
+
+	"github.com/abroudoux/todown/internal/core"
+	"github.com/abroudoux/todown/internal/jobs"
+	"github.com/abroudoux/todown/internal/lists"
+	"github.com/abroudoux/todown/internal/server"
+	"github.com/abroudoux/todown/internal/setup"
+)
+
+// ErrNotRunning means no host answers (no serve.json, or a stale one).
+var ErrNotRunning = errors.New("l'hôte todown ne tourne pas")
+
+var (
+	// StartHost starts the host in the background. The CLI replaces it on
+	// macOS to let launchd start it when its agent is installed.
+	StartHost = Spawn
+	// StartTimeout is how long Connect waits for a host it started.
+	StartTimeout = 10 * time.Second
+)
+
+// Client is a connection to the host.
+type Client struct {
+	info server.Info
+	base string
+	http *http.Client
+}
+
+// Error is a failure reported by the host: Msg is its {"error"} message.
+type Error struct {
+	Status int
+	Msg    string
+}
+
+func (e *Error) Error() string { return e.Msg }
+
+// Port is the host's port.
+func (c *Client) Port() int { return c.info.Port }
+
+// Dial connects to the running host, without starting one.
+func Dial(ctx context.Context) (*Client, error) {
+	info, err := server.ReadInfo()
+	if err != nil || info.Port <= 0 || info.Token == "" {
+		return nil, ErrNotRunning
+	}
+	c := &Client{info: info, base: "http://127.0.0.1:" + strconv.Itoa(info.Port) + "/", http: &http.Client{}}
+	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := c.Ping(pctx); err != nil {
+		return nil, ErrNotRunning // stale serve.json: dead host, or the port is someone else's
+	}
+	return c, nil
+}
+
+// Connect connects to the host and starts it (todown __serve, detached)
+// when none answers, waiting up to StartTimeout for it.
+func Connect(ctx context.Context) (*Client, error) {
+	if c, err := Dial(ctx); err == nil {
+		return c, nil
+	}
+	if err := StartHost(); err != nil {
+		return nil, fmt.Errorf("lancement de l'hôte todown: %w", err)
+	}
+	deadline := time.Now().Add(StartTimeout)
+	for {
+		if c, err := Dial(ctx); err == nil {
+			return c, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if core.WatcherRunning() {
+		// The lock is held by a process that does not serve: a watcher of an
+		// older todown, which stops by itself once its downloads are over.
+		return nil, errors.New("un suivi d'une ancienne version de todown tourne encore et ne répond pas : attends la fin de ses téléchargements ou arrête-le (pid dans " + jobs.Dir() + "/watcher.pid)")
+	}
+	return nil, fmt.Errorf("l'hôte todown n'a pas démarré en %s (journal: %s)", StartTimeout, jobs.LogPath())
+}
+
+// Spawn starts `todown __serve` (this executable) in the background,
+// detached from the terminal, its output going to todown.log. A second
+// host exits at once (single-instance lock), so it is safe to call.
+func Spawn() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(jobs.Dir(), 0o755); err != nil {
+		return err
+	}
+	logf, err := os.OpenFile(jobs.LogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	defer logf.Close()
+	cmd := exec.Command(exe, "__serve")
+	cmd.Stdin = nil
+	cmd.Stdout, cmd.Stderr = logf, logf
+	detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
+// Call sends a request and returns the raw JSON answer (the same bytes as
+// `todown json …` prints). A failure of the host is an *Error.
+func (c *Client) Call(ctx context.Context, method, route string, in any) ([]byte, error) {
+	resp, err := c.send(ctx, method, route, in)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, hostError(resp.StatusCode, body)
+	}
+	return body, nil
+}
+
+func (c *Client) send(ctx context.Context, method, route string, in any) (*http.Response, error) {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+route, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.info.Token)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("hôte todown injoignable: %w", err)
+	}
+	return resp, nil
+}
+
+func hostError(status int, body []byte) error {
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &e) == nil && e.Error != "" {
+		return &Error{Status: status, Msg: e.Error}
+	}
+	return &Error{Status: status, Msg: fmt.Sprintf("réponse inattendue de l'hôte (%d)", status)}
+}
+
+// do is Call decoding the answer into out (may be nil).
+func (c *Client) do(ctx context.Context, method, route string, in, out any) error {
+	raw, err := c.Call(ctx, method, route, in)
+	if err != nil || out == nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
+}
+
+// Ping tells the host a client is there (the app calls it every 30 s).
+func (c *Client) Ping(ctx context.Context) error { return c.do(ctx, "GET", "ping", nil, nil) }
+
+func (c *Client) Status(ctx context.Context) (core.APIStatus, error) {
+	var s core.APIStatus
+	return s, c.do(ctx, "GET", "status", nil, &s)
+}
+
+func (c *Client) Resolve(ctx context.Context, link string) (core.APIResolved, error) {
+	var r core.APIResolved
+	return r, c.do(ctx, "POST", "resolve", map[string]string{"link": link}, &r)
+}
+
+// AddOptions are the optional settings of Add.
+type AddOptions struct {
+	OutDir     string // "" = the films folder
+	UploadKBps *int   // nil = the host's default
+}
+
+func (c *Client) Add(ctx context.Context, link, hash string, o AddOptions) (core.APIJob, error) {
+	var j core.APIJob
+	in := map[string]any{"link": link, "hash": hash}
+	if o.OutDir != "" {
+		in["out_dir"] = o.OutDir
+	}
+	if o.UploadKBps != nil {
+		in["upload_kbps"] = *o.UploadKBps
+	}
+	return j, c.do(ctx, "POST", "add", in, &j)
+}
+
+func (c *Client) Remove(ctx context.Context, hash string) error {
+	return c.do(ctx, "POST", "remove", map[string]string{"hash": hash}, nil)
+}
+
+func (c *Client) Pause(ctx context.Context, hash string, pause bool) error {
+	route := "resume"
+	if pause {
+		route = "pause"
+	}
+	return c.do(ctx, "POST", route, map[string]string{"hash": hash}, nil)
+}
+
+func (c *Client) PauseAll(ctx context.Context, pause bool) error {
+	route := "resume-all"
+	if pause {
+		route = "pause-all"
+	}
+	return c.do(ctx, "POST", route, nil, nil)
+}
+
+func (c *Client) Delete(ctx context.Context, hashes ...string) (core.DeleteResult, error) {
+	var r core.DeleteResult
+	return r, c.do(ctx, "POST", "delete-many", map[string]any{"hashes": hashes}, &r)
+}
+
+// ImportList starts downloading a list in the host and returns at once.
+func (c *Client) ImportList(ctx context.Context, link, parent string) error {
+	return c.do(ctx, "POST", "list-import", map[string]any{"link": link, "parent": parent}, nil)
+}
+
+// ImportListWait downloads a list and returns its report once every film
+// is started.
+func (c *Client) ImportListWait(ctx context.Context, link, parent string) (lists.Report, error) {
+	var r lists.Report
+	return r, c.do(ctx, "POST", "list-import", map[string]any{"link": link, "parent": parent, "wait": true}, &r)
+}
+
+func (c *Client) FilmsDir(ctx context.Context) (string, error) {
+	var r map[string]string
+	err := c.do(ctx, "GET", "films-dir", nil, &r)
+	return r["films_dir"], err
+}
+
+func (c *Client) SetFilmsDir(ctx context.Context, dir string) (string, error) {
+	var r map[string]string
+	err := c.do(ctx, "POST", "films-dir", map[string]string{"dir": dir}, &r)
+	return r["films_dir"], err
+}
+
+func (c *Client) Missing(ctx context.Context) (core.APIMissingReport, error) {
+	var r core.APIMissingReport
+	return r, c.do(ctx, "GET", "missing", nil, &r)
+}
+
+func (c *Client) ClearMissing(ctx context.Context) error {
+	return c.do(ctx, "POST", "missing-clear", nil, nil)
+}
+
+func (c *Client) RemoveMissing(ctx context.Context, ids ...string) error {
+	return c.do(ctx, "POST", "missing-remove", map[string]any{"ids": ids}, nil)
+}
+
+// Clean forgets the finished and failed films; it returns how many.
+func (c *Client) Clean(ctx context.Context) (int, error) {
+	var r map[string]int
+	err := c.do(ctx, "POST", "clean", nil, &r)
+	return r["removed"], err
+}
+
+// Retry puts the failed films back in the queue; it returns how many.
+func (c *Client) Retry(ctx context.Context) (int, error) {
+	var r map[string]int
+	err := c.do(ctx, "POST", "retry", nil, &r)
+	return r["retried"], err
+}
+
+func (c *Client) SetupState(ctx context.Context) (setup.SetupState, error) {
+	var s setup.SetupState
+	return s, c.do(ctx, "GET", "setup/state", nil, &s)
+}
+
+// InstallMissing installs the missing tools in the host; progress (may be
+// nil) receives each tool's bytes as the host streams them.
+func (c *Client) InstallMissing(ctx context.Context, progress func(tool string, done, total int64)) error {
+	resp, err := c.send(ctx, "POST", "setup/install", nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		body, _ := io.ReadAll(resp.Body)
+		return hostError(resp.StatusCode, body)
+	}
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		var p server.Progress
+		if err := json.Unmarshal(sc.Bytes(), &p); err != nil {
+			return fmt.Errorf("réponse illisible de l'hôte: %w", err)
+		}
+		switch {
+		case p.Error != "":
+			return &Error{Status: resp.StatusCode, Msg: p.Error}
+		case p.OK:
+			return nil
+		case progress != nil:
+			progress(p.Tool, p.Done, p.Total)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	return errors.New("installation interrompue (l'hôte s'est arrêté ?)")
+}
+
+func (c *Client) SetupFilmsDir(ctx context.Context, dir string) (string, error) {
+	var r map[string]string
+	err := c.do(ctx, "POST", "setup/films-dir", map[string]string{"dir": dir}, &r)
+	return r["films_dir"], err
+}
+
+func (c *Client) SetOpenSubtitles(ctx context.Context, user, pass string) error {
+	return c.do(ctx, "POST", "setup/opensubtitles", map[string]string{"user": user, "pass": pass}, nil)
+}
+
+func (c *Client) SkipOpenSubtitles(ctx context.Context) error {
+	return c.do(ctx, "POST", "setup/opensubtitles/skip", nil, nil)
+}
+
+func (c *Client) FinishSetup(ctx context.Context) error {
+	return c.do(ctx, "POST", "setup/finish", nil, nil)
+}
