@@ -75,3 +75,22 @@ func TestWatcherLockWritesPidAside(t *testing.T) {
 	}
 	release2()
 }
+
+func TestClaimIsCompareAndSet(t *testing.T) {
+	isolate(t)
+	Add(Job{Hash: "abc", Title: "Faces"})
+	pendingOnly := func(j Job) bool { return j.State == Pending }
+	j, ok, err := Claim("ABC", pendingOnly, func(j *Job) { j.State = Running })
+	if err != nil || !ok || j.State != Running {
+		t.Fatalf("Claim = %+v, %v, %v", j, ok, err)
+	}
+	if _, ok, _ := Claim("abc", pendingOnly, func(j *Job) { j.State = Removing }); ok {
+		t.Fatal("Claim appliqué alors que l'état ne correspond plus")
+	}
+	if get(t, "abc").State != Running {
+		t.Fatal("état modifié malgré le refus")
+	}
+	if _, ok, _ := Claim("absent", func(Job) bool { return true }, func(*Job) {}); ok {
+		t.Fatal("Claim sur un job absent")
+	}
+}

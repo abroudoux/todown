@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -37,6 +38,7 @@ var ErrNoEngine = errors.New("le moteur torrent tourne dans un autre processus :
 
 // Core is todown's business logic.
 type Core struct {
+	mu  sync.Mutex // guards cfg
 	cfg config.Config
 	eng engine.Engine // nil: not the host, jobs are only queued
 
@@ -57,6 +59,8 @@ type Core struct {
 	awake   awaker
 	minFree int64
 	kick    chan struct{}
+
+	afterList func() // test seam: runs after step reads the queue
 
 	// Run's state.
 	unreachableSince time.Time
@@ -89,10 +93,19 @@ func (c *Core) logf(format string, args ...any) { c.Logf(format, args...) }
 
 // filmsDir is the default folder of the films.
 func (c *Core) filmsDir() string {
-	if c.cfg.FilmsDir != "" {
-		return c.cfg.FilmsDir
+	c.mu.Lock()
+	dir := c.cfg.FilmsDir
+	c.mu.Unlock()
+	if dir != "" {
+		return dir
 	}
 	return config.FilmsDir()
+}
+
+func (c *Core) engineName() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cfg.EngineName()
 }
 
 // FilmsDir is the default folder of the films.
@@ -103,7 +116,10 @@ func (c *Core) SetFilmsDir(dir string) error {
 	if err := config.SetFilmsDir(dir); err != nil {
 		return err
 	}
-	c.cfg.FilmsDir = config.Load().FilmsDir
+	dir = config.Load().FilmsDir
+	c.mu.Lock()
+	c.cfg.FilmsDir = dir
+	c.mu.Unlock()
 	return nil
 }
 

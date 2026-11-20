@@ -378,3 +378,80 @@ func TestDownloadsDirFollowsDestinationDisk(t *testing.T) {
 		t.Fatalf("downloadsDir = %q", got)
 	}
 }
+
+func TestAddWhilePausedStaysPaused(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	c, _, _ := newTest(t, fe)
+	c.HTTP = fakeWeb(testMetainfo(t, "Faces.mkv"))
+	jobs.SetPaused(true)
+	j, err := c.Add("https://letterboxd.com/film/faces/", "ABCDEF0123456789ABCDEF0123456789ABCDEF01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fe.stopped) != 1 || fe.stopped[0] != j.Hash {
+		t.Fatalf("arrêtés = %v", fe.stopped)
+	}
+	got := job(t, j.Hash)
+	if !got.InEngine {
+		t.Fatal("job non marqué InEngine")
+	}
+	if _, err := os.Stat(got.Source); !os.IsNotExist(err) {
+		t.Fatal(".torrent gardé alors que le moteur l'a")
+	}
+}
+
+func TestForgetUnfinishedRemovesItsTorrent(t *testing.T) {
+	isolate(t)
+	client, _, _ := newTest(t, nil)
+	jobs.Add(jobs.Job{Hash: "dl", Title: "Husbands"})
+	if err := client.Forget("dl"); err != nil {
+		t.Fatal(err)
+	}
+	if j := job(t, "dl"); j.State != jobs.Removing {
+		t.Fatalf("sans moteur, le retrait doit passer par l'hôte: %+v", j)
+	}
+
+	fe := newFakeEngine()
+	host, _, _ := newTest(t, fe)
+	fe.put(engine.Torrent{Hash: "dl2", State: engine.Downloading})
+	jobs.Add(jobs.Job{Hash: "dl2", Title: "Faces"})
+	if err := host.Forget("dl2"); err != nil {
+		t.Fatal(err)
+	}
+	if hasJob(t, "dl2") || len(fe.removed) != 1 {
+		t.Fatalf("torrent laissé orphelin: %+v", fe.removed)
+	}
+
+	fe.put(engine.Torrent{Hash: "done", State: engine.Done})
+	jobs.Add(jobs.Job{Hash: "done", Title: "Tootsie"})
+	jobs.Set("done", jobs.Done, "/films/t.mkv")
+	host.Forget("done")
+	if hasJob(t, "done") || len(fe.removed) != 1 {
+		t.Fatalf("un film terminé est seulement oublié: %+v", fe.removed)
+	}
+
+	jobs.Add(jobs.Job{Hash: "conv", Title: "Opening Night"})
+	jobs.Set("conv", jobs.Running, "")
+	if err := host.Forget("conv"); err == nil || !strings.Contains(err.Error(), "conversion en cours") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCleanDropsFinishedAndSavedTorrents(t *testing.T) {
+	isolate(t)
+	c, _, _ := newTest(t, nil)
+	saved, _ := saveTorrent("bbbb", []byte("d4:infoe"))
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "A"})
+	jobs.Set("aaaa", jobs.Done, "/x.mkv")
+	jobs.Add(jobs.Job{Hash: "bbbb", Title: "B", Source: saved})
+	jobs.Set("bbbb", jobs.Failed, "boom")
+	jobs.Add(jobs.Job{Hash: "cccc", Title: "C"})
+	n, err := c.Clean()
+	if err != nil || n != 2 || hasJob(t, "aaaa") || hasJob(t, "bbbb") || !hasJob(t, "cccc") {
+		t.Fatalf("Clean = %d, %v", n, err)
+	}
+	if _, err := os.Stat(saved); !os.IsNotExist(err) {
+		t.Fatal(".torrent d'un film en échec gardé après clean")
+	}
+}

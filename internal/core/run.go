@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abroudoux/todown/internal/config"
 	"github.com/abroudoux/todown/internal/engine"
 	"github.com/abroudoux/todown/internal/jobs"
 	"github.com/abroudoux/todown/internal/opensubtitles"
@@ -57,6 +58,9 @@ func (c *Core) step(ctx context.Context) (int, error) {
 		c.logf("erreur de lecture de la file: %v", err)
 		return 0, err
 	}
+	if c.afterList != nil {
+		c.afterList()
+	}
 	paused := jobs.Paused()
 	if paused != c.lastPaused.Load() {
 		if err := c.applyPause(paused); err == nil {
@@ -73,14 +77,15 @@ func (c *Core) step(ctx context.Context) (int, error) {
 		if j.State != jobs.Pending && j.State != jobs.Running {
 			continue
 		}
-		pending++
 		if time.Now().Before(j.RetryAt) {
+			pending++
 			continue // waiting for the subtitle quota to reset: no need to stay awake
 		}
-		active = true
 
 		t, err := c.eng.Get(j.Hash)
 		if unreachable(err) {
+			pending++
+			active = true
 			if c.unreachableSince.IsZero() {
 				c.unreachableSince = time.Now()
 				c.logf("moteur torrent injoignable, nouvel essai toutes les %s", c.PollEvery)
@@ -92,26 +97,14 @@ func (c *Core) step(ctx context.Context) (int, error) {
 			c.unreachableSince = time.Time{}
 		}
 		if err != nil {
-			if j.Source == "" {
-				c.logf("%s: %v", j.Name(), err)
-				jobs.Set(j.Hash, jobs.Failed, err.Error())
-				c.Notify("todown: échec", j.Name()+": "+firstLine(err))
-				continue
+			if c.reconcile(j.Hash, err) {
+				pending++
+				active = true
 			}
-			// Queued by another process: the host adds it now.
-			if _, err := c.addSource(j); err != nil {
-				if unreachable(err) {
-					break
-				}
-				c.logf("%s: %v", j.Name(), err)
-				jobs.Set(j.Hash, jobs.Failed, err.Error())
-				c.Notify("todown: échec", j.Name()+": "+firstLine(err))
-				continue
-			}
-			_ = c.eng.SetUploadLimit(j.Hash, c.UploadKBps)
-			c.logf("%s: téléchargement lancé", j.Name())
 			continue
 		}
+		pending++
+		active = true
 		if t.State != engine.Done {
 			continue
 		}
@@ -123,11 +116,76 @@ func (c *Core) step(ctx context.Context) (int, error) {
 	return pending, nil
 }
 
+// transmissionHint is shown on films started with Transmission by older
+// versions while the embedded engine is configured.
+const transmissionHint = "téléchargement lancé avec Transmission : todown config engine transmission"
+
+func following(j jobs.Job) bool { return j.State == jobs.Pending || j.State == jobs.Running }
+
+// reconcile handles a followed film whose torrent the engine does not know
+// (getErr). A film queued by a process without the engine is added now; a
+// torrent that vanished after being added is a failure. It works on the
+// job as it is now, not on the list read by step: a removal asked in the
+// meantime wins. It returns whether the film is still being downloaded.
+func (c *Core) reconcile(hash string, getErr error) bool {
+	j := jobOf(hash)
+	if j.Hash == "" || !following(j) {
+		return false // removed or changed meanwhile
+	}
+	switch {
+	case j.InEngine:
+		c.fail(j, errors.New("torrent introuvable dans le moteur (retiré ?)"))
+		return false
+	case j.Source == "" && c.engineName() == config.EngineEmbedded:
+		// Started with Transmission by an older version: its torrent is
+		// still there, waiting for the user to switch engines.
+		if j.Error != transmissionHint {
+			jobs.Claim(hash, following, func(x *jobs.Job) { x.Error = transmissionHint })
+		}
+		return false
+	case j.Source == "":
+		c.fail(j, getErr)
+		return false
+	}
+	if _, err := c.addSource(j); err != nil {
+		if unreachable(err) {
+			return true
+		}
+		c.fail(j, err)
+		return false
+	}
+	if _, ok, _ := jobs.Claim(hash, following, func(x *jobs.Job) { x.InEngine = true }); !ok {
+		_ = c.eng.Remove(hash, true) // removed while being added
+		return false
+	}
+	dropSource(j)
+	c.afterAdd(hash)
+	c.logf("%s: téléchargement lancé", j.Name())
+	return true
+}
+
+// fail marks a followed film as failed and tells the user.
+func (c *Core) fail(j jobs.Job, err error) {
+	if _, ok, _ := jobs.Claim(j.Hash, following, func(x *jobs.Job) {
+		x.State, x.Error, x.RetryAt = jobs.Failed, err.Error(), time.Time{}
+	}); !ok {
+		return
+	}
+	c.logf("%s: %v", j.Name(), err)
+	c.Notify("todown: échec", j.Name()+": "+firstLine(err))
+}
+
 // process turns the downloaded film j into an mkv. It returns false when
-// interrupted (the film then stays queued for the next host).
+// interrupted (the film then stays queued for the next host). A film
+// removed or changed since the queue was read is left alone.
 func (c *Core) process(ctx context.Context, j jobs.Job, t engine.Torrent) bool {
+	j, ok, err := jobs.Claim(j.Hash, following, func(x *jobs.Job) {
+		x.State, x.Error = jobs.Running, "" // RetryAt kept: one notification per quota wait
+	})
+	if err != nil || !ok {
+		return true
+	}
 	c.logf("%s: téléchargement terminé, post-traitement", j.Name())
-	jobs.Set(j.Hash, jobs.Running, "")
 	out, err := c.finish(ctx, Film{Title: j.Title, Year: j.Year, IMDbID: j.IMDbID, Source: t.Path, OutDir: j.OutDir})
 	if ctx.Err() != nil {
 		jobs.Set(j.Hash, jobs.Pending, "") // resumed by the next host

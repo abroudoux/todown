@@ -48,6 +48,9 @@ type Job struct {
 	Source      string `json:"source,omitempty"`
 	DownloadDir string `json:"download_dir,omitempty"`
 	Size        int64  `json:"size,omitempty"` // bytes of the release, for disk-space checks
+	// InEngine: the host has added the torrent to its engine. A torrent
+	// that vanishes afterwards was removed: it is not added again.
+	InEngine bool `json:"in_engine,omitempty"`
 }
 
 func (j Job) Name() string {
@@ -226,4 +229,24 @@ func Wait(hash string, at time.Time, reason string) error {
 		}
 		return l, nil
 	})
+}
+
+// Claim applies change to the job hash only if want accepts its current
+// state, atomically (compare-and-set). It returns the job after the change
+// and whether it was applied.
+func Claim(hash string, want func(Job) bool, change func(*Job)) (Job, bool, error) {
+	hash = strings.ToLower(hash)
+	var out Job
+	ok := false
+	err := Update(func(l []Job) ([]Job, error) {
+		for i := range l {
+			if l[i].Hash == hash && want(l[i]) {
+				change(&l[i])
+				l[i].Updated = time.Now()
+				out, ok = l[i], true
+			}
+		}
+		return l, nil
+	})
+	return out, ok && err == nil, err
 }

@@ -68,8 +68,14 @@ func TestRunAddsQueuedJobsToEngine(t *testing.T) {
 	if j := job(t, "aaaa"); j.State != jobs.Pending {
 		t.Fatalf("job = %+v", j)
 	}
-	if j := job(t, "old"); j.State != jobs.Failed {
-		t.Fatalf("un job sans source doit échouer: %+v", j)
+	if j := job(t, "old"); j.State != jobs.Pending || !strings.Contains(j.Error, "todown config engine transmission") {
+		t.Fatalf("un job lancé avec Transmission doit attendre avec une indication: %+v", j)
+	}
+	if !job(t, "aaaa").InEngine {
+		t.Fatal("job ajouté par l'hôte non marqué InEngine")
+	}
+	if _, err := os.Stat(torrentFile); err == nil && filepath.Dir(torrentFile) == torrentsDir() {
+		t.Fatal(".torrent gardé après l'ajout")
 	}
 
 	// A second pass does not add it again.
@@ -235,5 +241,100 @@ func TestRunWithoutEngineFails(t *testing.T) {
 	c, _, _ := newTest(t, nil)
 	if err := c.Run(context.Background()); err == nil {
 		t.Fatal("Run sans moteur doit échouer")
+	}
+}
+
+// A removal asked by another process between the host's read of the queue
+// and its action must win: the film is not converted.
+func TestDeleteFromOtherProcessDuringStepWins(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	host, _, _ := newTest(t, fe)
+	client, _, _ := newTest(t, nil)
+	fe.put(engine.Torrent{Hash: "aaaa", Name: "Faces", Path: "/raw/Faces", State: engine.Done, Progress: 1})
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Year: 1968, InEngine: true})
+	host.afterList = func() {
+		if r := client.Delete("aaaa"); r.Deleted != 1 {
+			t.Errorf("Delete = %+v", r)
+		}
+	}
+	called := false
+	host.finish = func(ctx context.Context, f Film) (string, error) { called = true; return "/x.mkv", nil }
+	host.step(context.Background())
+	if called {
+		t.Fatal("film converti alors qu'il venait d'être retiré")
+	}
+	if j := job(t, "aaaa"); j.State != jobs.Removing {
+		t.Fatalf("retrait écrasé: %+v", j)
+	}
+	host.afterList = nil
+	host.step(context.Background())
+	if hasJob(t, "aaaa") || len(fe.removed) != 1 || fe.removed[0] != (removeCall{"aaaa", true}) {
+		t.Fatalf("retrait non terminé: %+v", fe.removed)
+	}
+}
+
+// A removal by the host itself between its read of the queue and the
+// reconcile must not bring the torrent back.
+func TestDeleteDuringStepIsNotReAdded(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	host, _, _ := newTest(t, fe)
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Source: "magnet:?xt=urn:btih:aaaa", DownloadDir: t.TempDir()})
+	host.afterList = func() { host.Delete("aaaa") }
+	host.step(context.Background())
+	if len(fe.added) != 0 || hasJob(t, "aaaa") {
+		t.Fatalf("torrent retiré puis rajouté: %+v", fe.added)
+	}
+}
+
+func TestVanishedTorrentIsNotResurrected(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	host, _, notes := newTest(t, fe)
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Source: "magnet:?xt=urn:btih:aaaa", InEngine: true})
+	host.step(context.Background())
+	if len(fe.added) != 0 {
+		t.Fatalf("torrent disparu rajouté: %+v", fe.added)
+	}
+	if j := job(t, "aaaa"); j.State != jobs.Failed || !strings.Contains(j.Error, "introuvable") {
+		t.Fatalf("job = %+v", j)
+	}
+	if len(*notes) != 1 {
+		t.Fatalf("notifications = %+v", *notes)
+	}
+}
+
+func TestTransmissionJobsWaitUnderEmbeddedEngine(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	host, _, _ := newTest(t, fe) // engine not configured: embedded
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces"})
+	n, err := host.step(context.Background())
+	if err != nil || n != 0 {
+		t.Fatalf("step = %d, %v (un tel job ne doit pas garder le suivi en vie)", n, err)
+	}
+	j := job(t, "aaaa")
+	if j.State != jobs.Pending || j.Error != "téléchargement lancé avec Transmission : todown config engine transmission" {
+		t.Fatalf("job = %+v", j)
+	}
+
+	host.cfg.Engine = "transmission"
+	host.step(context.Background())
+	if j := job(t, "aaaa"); j.State != jobs.Failed {
+		t.Fatalf("avec Transmission configuré, un torrent absent est un échec: %+v", j)
+	}
+}
+
+func TestReAddWhilePausedStaysPaused(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	host, _, _ := newTest(t, fe)
+	jobs.SetPaused(true)
+	host.lastPaused.Store(true)
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Source: "magnet:?xt=urn:btih:aaaa", DownloadDir: t.TempDir()})
+	host.step(context.Background())
+	if len(fe.added) != 1 || len(fe.stopped) != 1 || fe.stopped[0] != "aaaa" {
+		t.Fatalf("ajouté %+v, arrêtés %v", fe.added, fe.stopped)
 	}
 }

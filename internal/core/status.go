@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -167,8 +168,20 @@ func (c *Core) Pause(hash string, pause bool) error {
 	return c.eng.Start(hash)
 }
 
-// Forget removes a film from todown's list only (its torrent is left as is).
-func (c *Core) Forget(hash string) error { return forget(hash) }
+// Forget removes a film from todown's list. A film not finished yet is
+// removed like Delete does (its torrent and own files go too): otherwise
+// its torrent would download on, unseen.
+func (c *Core) Forget(hash string) error {
+	j := jobOf(strings.ToLower(hash))
+	if j.Hash != "" && j.State != jobs.Done && j.State != jobs.Failed {
+		if r := c.Delete(hash); len(r.Errors) > 0 {
+			return errors.New(r.Errors[0])
+		}
+		return nil
+	}
+	dropSource(j)
+	return forget(hash)
+}
 
 func forget(hash string) error {
 	hash = strings.ToLower(hash)
@@ -201,21 +214,28 @@ func (c *Core) Delete(hashes ...string) DeleteResult {
 		name := h
 		if isJob {
 			name = j.Name()
-		}
-		if isJob && j.State == jobs.Running {
-			r.Errors = append(r.Errors, name+": conversion en cours, réessaie dans un instant")
-			continue
+			// Marked first, atomically: a host working on the film from an
+			// older read of the queue then leaves it alone.
+			_, ok, err := jobs.Claim(h, func(x jobs.Job) bool { return x.State != jobs.Running }, func(x *jobs.Job) {
+				x.State = jobs.Removing
+			})
+			switch {
+			case err != nil:
+				r.Errors = append(r.Errors, name+": "+firstLine(err))
+				continue
+			case !ok && jobOf(h).Hash != "":
+				r.Errors = append(r.Errors, name+": conversion en cours, réessaie dans un instant")
+				continue
+			case !ok:
+				isJob = false // forgotten meanwhile
+			}
 		}
 		if c.eng == nil {
 			if !isJob {
 				r.Errors = append(r.Errors, name+": "+ErrNoEngine.Error())
 				continue
 			}
-			if err := setState(h, jobs.Removing); err != nil {
-				r.Errors = append(r.Errors, name+": "+firstLine(err))
-				continue
-			}
-			r.Deleted++
+			r.Deleted++ // the host completes it
 			continue
 		}
 		keep := ""
@@ -225,6 +245,9 @@ func (c *Core) Delete(hashes ...string) DeleteResult {
 		// Only the torrent's own files (raw or partial download) are erased,
 		// never the finished mkv.
 		if err := c.removeTorrent(h, keep); err != nil && !unreachable(err) {
+			if isJob {
+				setState(h, j.State) // not removed: back as it was
+			}
 			r.Errors = append(r.Errors, name+": "+firstLine(err))
 			continue
 		}
@@ -250,4 +273,27 @@ func setState(hash string, st jobs.State) error {
 		}
 		return l, nil
 	})
+}
+
+// Clean forgets the finished and failed films (their mkv stays).
+func (c *Core) Clean() (int, error) {
+	var gone []jobs.Job
+	err := jobs.Update(func(l []jobs.Job) ([]jobs.Job, error) {
+		out := l[:0]
+		for _, j := range l {
+			if j.State == jobs.Done || j.State == jobs.Failed {
+				gone = append(gone, j)
+				continue
+			}
+			out = append(out, j)
+		}
+		return out, nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, j := range gone {
+		dropSource(j)
+	}
+	return len(gone), nil
 }

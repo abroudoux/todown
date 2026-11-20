@@ -86,6 +86,9 @@ func downloadCmd(args []string) int {
 	fs.BoolVar(&o.noStart, "n", false, "ne pas télécharger (juste le .torrent)")
 	fs.BoolVar(&o.wait, "w", false, "attendre la fin au premier plan avec une barre de progression (au lieu de l'arrière-plan)")
 	fs.IntVar(&o.upload, "up", core.DefaultUploadKBps, "envoi max pendant le téléchargement, en Ko/s (0 = illimité)")
+	var seed, detachOnly bool
+	fs.BoolVar(&seed, "seed", false, "obsolète, sans effet: todown ne partage jamais après le téléchargement")
+	fs.BoolVar(&detachOnly, "d", false, "obsolète, sans effet: le .mkv est toujours créé à la fin")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, `Usage:
   todown [-q qualité] [-o dossier] [-n] [-w] [-up Ko/s] <lien-letterboxd>...
@@ -122,6 +125,12 @@ Variables d'environnement:
 `, transmission.DefaultURL)
 	}
 	fs.Parse(args)
+	if seed {
+		fmt.Fprintf(os.Stderr, "%s -seed est obsolète et sans effet: todown ne partage jamais après le téléchargement\n", warnStyle.Render("!"))
+	}
+	if detachOnly {
+		fmt.Fprintf(os.Stderr, "%s -d est obsolète et sans effet: le .mkv sous-titré est toujours créé à la fin\n", warnStyle.Render("!"))
+	}
 
 	if fs.NArg() == 0 {
 		fs.Usage()

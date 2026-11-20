@@ -126,3 +126,23 @@ func TestClearReturnsKeyringFailure(t *testing.T) {
 		t.Fatalf("second clear: %v", err)
 	}
 }
+
+func TestHasOpenSubtitles(t *testing.T) {
+	isolate(t)
+	keyring.MockInit()
+	if HasOpenSubtitles() {
+		t.Fatal("aucun compte attendu")
+	}
+	if err := SetOpenSubtitles("moi", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if !HasOpenSubtitles() {
+		t.Fatal("compte du trousseau non vu")
+	}
+	ClearOpenSubtitles()
+	keyring.MockInitWithError(errors.New("no dbus"))
+	SetOpenSubtitles("moi", "pw")
+	if !HasOpenSubtitles() {
+		t.Fatal("compte du fichier non vu")
+	}
+}

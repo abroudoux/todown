@@ -112,7 +112,7 @@ func statusCmd() int {
 		switch j.State {
 		case jobs.Pending:
 			switch {
-			case time.Now().Before(j.RetryAt):
+			case time.Now().Before(j.RetryAt), eng == nil && j.Error != "":
 				line += "  " + warnStyle.Render(j.Error)
 			case eng == nil:
 				line += dimStyle.Render("  téléchargé par le suivi en arrière-plan")
@@ -148,28 +148,6 @@ func statusCmd() int {
 	return 0
 }
 
-// cleanCmd removes finished and failed jobs from the queue.
-func cleanCmd() int {
-	removed := 0
-	err := jobs.Update(func(l []jobs.Job) ([]jobs.Job, error) {
-		out := l[:0]
-		for _, j := range l {
-			if j.State == jobs.Done || j.State == jobs.Failed {
-				removed++
-				continue
-			}
-			out = append(out, j)
-		}
-		return out, nil
-	})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("✗"), err)
-		return 1
-	}
-	fmt.Printf("%d film(s) retiré(s) de la liste\n", removed)
-	return 0
-}
-
 // retryCmd puts failed jobs back in the queue and restarts the watcher.
 func retryCmd() int {
 	n := 0
@@ -191,4 +169,19 @@ func retryCmd() int {
 	}
 	fmt.Printf("%d film(s) relancé(s), suivi en arrière-plan actif\n", n)
 	return 0
+}
+
+// cleanCmd removes finished and failed films from the list (their mkv stays).
+func cleanCmd() int {
+	c, done, err := openCore(false, false)
+	if err == nil {
+		defer done()
+		var removed int
+		if removed, err = c.Clean(); err == nil {
+			fmt.Printf("%d film(s) retiré(s) de la liste\n", removed)
+			return 0
+		}
+	}
+	fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("✗"), err)
+	return 1
 }

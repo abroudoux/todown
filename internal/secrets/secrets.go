@@ -56,6 +56,17 @@ func OpenSubtitles() (user, pass string, err error) {
 	return readFile()
 }
 
+// HasOpenSubtitles reports whether an account is stored, reading only the
+// username (never the password).
+func HasOpenSubtitles() bool {
+	u, err := keyring.Get(service, userKey)
+	if err == nil {
+		return u != ""
+	}
+	fu, _, ferr := readFile()
+	return ferr == nil && fu != ""
+}
+
 // SetOpenSubtitles stores the account.
 func SetOpenSubtitles(user, pass string) error {
 	if err := kSet(service, userKey, user); err == nil {

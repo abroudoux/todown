@@ -144,14 +144,27 @@ func (c *Core) addTorrent(api *yts.Client, movie *yts.Movie, t *yts.Torrent, j *
 		if h != "" {
 			j.Hash = h
 		}
-		_ = c.eng.SetUploadLimit(j.Hash, c.UploadKBps) // non-fatal: the download runs anyway
+		j.InEngine = true
+		c.afterAdd(j.Hash)
 	}
 	if err := jobs.Add(*j); err != nil {
 		dropSource(*j)
 		return err
 	}
+	if j.InEngine {
+		dropSource(*j) // the engine has it now
+	}
 	c.wake()
 	return nil
+}
+
+// afterAdd caps the upload of a torrent just added and keeps it paused
+// while everything is paused.
+func (c *Core) afterAdd(hash string) {
+	_ = c.eng.SetUploadLimit(hash, c.UploadKBps) // non-fatal: the download runs anyway
+	if jobs.Paused() {
+		_ = c.eng.Stop(hash)
+	}
 }
 
 // addSource gives j's torrent to the engine.

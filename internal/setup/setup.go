@@ -58,7 +58,7 @@ func openSubtitlesState(c config.Config) string {
 	if os.Getenv("OPENSUBTITLES_USERNAME") != "" {
 		return OpenSubtitlesConfigured
 	}
-	if u, _, err := secrets.OpenSubtitles(); err == nil && u != "" {
+	if secrets.HasOpenSubtitles() {
 		return OpenSubtitlesConfigured
 	}
 	if c.OpenSubtitlesSkipped {
