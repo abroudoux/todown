@@ -27,10 +27,10 @@ import (
 
 // Check is the state of one tool on this machine.
 type Check struct {
-	Name      string
-	Installed bool
-	Path      string
-	Version   string
+	Name      string `json:"name"`
+	Installed bool   `json:"installed"`
+	Path      string `json:"path,omitempty"`
+	Version   string `json:"version,omitempty"`
 }
 
 var names = []string{"ffmpeg", "ffprobe"}

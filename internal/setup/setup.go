@@ -28,11 +28,11 @@ const (
 
 // SetupState is what the onboarding shows.
 type SetupState struct {
-	Tools         []tools.Check
-	FilmsDir      string
-	FilmsDirOK    bool
-	OpenSubtitles string // "configured", "skipped" or "missing"
-	Done          bool
+	Tools         []tools.Check `json:"tools"`
+	FilmsDir      string        `json:"films_dir"`
+	FilmsDirOK    bool          `json:"films_dir_ok"`
+	OpenSubtitles string        `json:"opensubtitles"` // "configured", "skipped" or "missing"
+	Done          bool          `json:"done"`
 }
 
 // Seams for tests.
