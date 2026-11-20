@@ -72,14 +72,14 @@
 
 ---
 
-### Tâche 0 : point de départ versionné
+### Task 0: point de départ versionné
 
 **Faite le 2026-11-20** dans `~/dev/perso/todown` (module `github.com/abroudoux/todown`, branche `feat/multiplateforme`).
 
 - [x] **Étape 1 :** `git add -A && git commit -m "chore: état initial todown (CLI + app macOS)"` sur `main`, puis `git switch -c feat/multiplateforme`.
 - [x] **Étape 2 :** lancer `go test ./...`. Attendu : PASS.
 
-### Tâche 1 : dossiers par OS et verrous portables
+### Task 1: dossiers par OS et verrous portables
 
 **Fichiers :** créer `internal/paths/paths.go` et `internal/paths/paths_test.go` ; modifier `internal/jobs/jobs.go`, `internal/lists/lists.go` et `cmd/todown/main.go` (`downloadsDir`, `disk`, `freeBytes`).
 
@@ -98,7 +98,7 @@
 - [ ] **Étape 4 :** `GOOS=windows go build ./... && GOOS=linux go build ./... && go test ./...` doit passer (PASS).
 - [ ] **Étape 5 :** commit `feat(paths): dossiers et verrous portables`.
 
-### Tâche 2 : secrets dans le trousseau
+### Task 2: secrets dans le trousseau
 
 **Fichiers :** créer `internal/secrets/secrets.go` et `secrets_test.go` ; modifier `internal/opensubtitles/opensubtitles.go`.
 
@@ -120,7 +120,7 @@
 - [ ] **Étape 4 :** `go test ./internal/secrets/ ./internal/opensubtitles/` doit passer (PASS).
 - [ ] **Étape 5 :** commit.
 
-### Tâche 3 : config, dossier des films et état de l'onboarding
+### Task 3: config, dossier des films et état de l'onboarding
 
 **Fichiers :** modifier `internal/config/config.go` et créer `config_test.go`.
 
@@ -141,7 +141,7 @@
 - [ ] **Étape 4 :** lancer les tests. Attendu : PASS.
 - [ ] **Étape 5 :** commit.
 
-### Tâche 4 : gestionnaire d'outils (vérifier et installer)
+### Task 4: gestionnaire d'outils (vérifier et installer)
 
 **Fichiers :** créer `internal/tools/manifest.go`, `internal/tools/tools.go` et `internal/tools/tools_test.go`.
 
@@ -171,7 +171,7 @@
 - [ ] **Étape 5 :** modifier `internal/media/media.go` pour utiliser `tools.Path("ffmpeg")` et `tools.Path("ffprobe")`. Lancer `go test ./internal/media/`. Attendu : PASS.
 - [ ] **Étape 6 :** commit.
 
-### Tâche 5 : builds ffmpeg publiés par le dépôt
+### Task 5: builds ffmpeg publiés par le dépôt
 
 **Fichiers :** créer `.github/workflows/tools.yml` et `scripts/build-ffmpeg.sh`.
 
@@ -188,7 +188,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 - [ ] **Étape 2 :** recopier les URL et les empreintes dans `manifest.go`. Ajouter `TestManifestCoversPlatforms` : chaque couple `darwin/arm64`, `darwin/amd64`, `windows/amd64`, `linux/amd64` et `linux/arm64` a exactement ffmpeg et ffprobe, avec une empreinte de 64 caractères hexadécimaux.
 - [ ] **Étape 3 :** commit.
 
-### Tâche 6 : synchro des sous-titres en Go
+### Task 6: synchro des sous-titres en Go
 
 **Fichiers :** créer `internal/subsync/subsync.go` et `subsync_test.go` ; modifier `internal/media/media.go`, où `Sync` délègue à `subsync`, et supprimer `SyncTool` et `ErrNoSyncTool`.
 
@@ -212,7 +212,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 - [ ] **Étape 5 :** comparer avec ffsubsync sur un vrai film déjà traité (The Matrix). L'écart d'offset doit être inférieur à 0,2 s.
 - [ ] **Étape 6 :** commit.
 
-### Tâche 7 : interface moteur et adaptateur Transmission
+### Task 7: interface moteur et adaptateur Transmission
 
 **Fichiers :** créer `internal/engine/engine.go` et `internal/engine/transmission.go`, avec leurs tests.
 
@@ -239,7 +239,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 - [ ] **Étape 2 :** lancer les tests (FAIL), implémenter, relancer (PASS).
 - [ ] **Étape 3 :** commit.
 
-### Tâche 8 : moteur torrent intégré
+### Task 8: moteur torrent intégré
 
 **Fichiers :** créer `internal/engine/embedded.go` et `embedded_test.go`.
 
@@ -259,7 +259,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 - [ ] **Étape 2 :** lancer les tests (FAIL), implémenter, relancer (PASS).
 - [ ] **Étape 3 :** commit.
 
-### Tâche 9 : `internal/core` et API de l'onboarding
+### Task 9: `internal/core` et API de l'onboarding
 
 **Fichiers :**
 - créer `internal/core/core.go` en déplaçant `addTorrent`, `importList`, `lookupAll`, `pauseAll`, `finish`, `watch` et le calcul de place, depuis `cmd/todown` ;
@@ -285,7 +285,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 - [ ] **Étape 3 :** vérifier la non-régression du CLI : `go test ./...`, puis `todown status` et `todown list` sur l'état réel. Attendu : même sortie qu'avant.
 - [ ] **Étape 4 :** commit.
 
-### Tâche 10 : app Wails, onboarding au premier lancement
+### Task 10: app Wails, onboarding au premier lancement
 
 **Fichiers :** créer `desktop/main.go`, `desktop/services.go` et `desktop/frontend/{index.html,onboarding.ts,style.css}`.
 
@@ -307,7 +307,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 - [ ] **Étape 2 :** `wails3 dev` sur macOS. Vérifier à la main les 4 écrans, l'étape « Passer » et un dossier invalide refusé.
 - [ ] **Étape 3 :** commit.
 
-### Tâche 11 : app Wails, écran principal, réglages et barre des menus
+### Task 11: app Wails, écran principal, réglages et barre des menus
 
 **Fichiers :** créer `desktop/frontend/{main.ts,settings.ts}` ; compléter `desktop/services.go`.
 
@@ -340,7 +340,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 - [ ] **Étape 2 :** `wails3 dev`. Refaire à la main le parcours complet : ajouter A Child Is Waiting, importer une liste vers un disque externe, tout mettre en pause puis reprendre.
 - [ ] **Étape 3 :** commit.
 
-### Tâche 12 : migration des utilisateurs actuels et retrait de l'app Swift
+### Task 12: migration des utilisateurs actuels et retrait de l'app Swift
 
 - [ ] **Étape 1 :** au premier lancement, si `~/.local/state/todown` existe, appeler `paths.MigrateLegacy()`. Ensuite :
   - reprendre `films_dir` ;
@@ -352,7 +352,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 - [ ] **Étape 3 :** supprimer `app/`. Mettre à jour `.gitignore`.
 - [ ] **Étape 4 :** commit.
 
-### Tâche 13 : packaging et CI de release
+### Task 13: packaging et CI de release
 
 **Fichiers :** créer `.github/workflows/release.yml`, `desktop/build/` (icônes générées depuis `Icon/make-icon.swift`, exportées en PNG 1024 et commitées) et `docs/installation.md`.
 
