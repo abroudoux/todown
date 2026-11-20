@@ -100,14 +100,133 @@
       </footer>
     </section>
 
-    <!-- Après l'accueil : la fenêtre principale viendra dans une prochaine tâche. -->
-    <section id="home" class="screen" hidden>
-      <div class="body center">
-        <h1>todown</h1>
-        <p class="muted">La configuration est terminée. La fenêtre principale arrive dans une prochaine version.</p>
-      </div>
-    </section>
   </main>
+
+  <!-- Fenêtre principale, après l'accueil. Tous les textes variables
+       viennent du service Go Todown (vue toute prête). -->
+  <div id="home" hidden>
+    <header class="toolbar">
+      <span class="title">todown</span>
+      <span class="spacer"></span>
+      <button type="button" class="tool" id="add" aria-label="Ajouter">＋</button>
+      <button type="button" class="tool" id="all" aria-label="Tout mettre en pause">⏸</button>
+      <button type="button" class="tool text" id="missing" hidden>⚠ Non téléchargés</button>
+      <button type="button" class="tool" id="open-films" title="Ouvrir le dossier des films" aria-label="Ouvrir le dossier des films">📁</button>
+      <button type="button" class="tool" id="open-settings" title="Réglages" aria-label="Réglages">⚙</button>
+    </header>
+
+    <div id="downloads" class="downloads" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Téléchargements"></div>
+    <div id="downloads-loading" class="empty"><p class="muted">Chargement…</p></div>
+    <div id="downloads-empty" class="empty" hidden>
+      <div class="empty-icon" aria-hidden="true">↓</div>
+      <h2 id="empty-title"></h2>
+      <p class="muted" id="empty-text"></p>
+    </div>
+
+    <footer class="statusbar">
+      <span id="rate-down">↓ 0 Ko/s</span>
+      <span id="rate-up">↑ 0 Ko/s</span>
+      <span class="spacer"></span>
+      <span id="status-message"></span>
+      <span class="dot" id="engine-dot"></span>
+    </footer>
+
+    <div class="drop-hint" id="drop-hint" hidden>Dépose le lien Letterboxd ici</div>
+
+    <!-- Menu contextuel d'une ligne. -->
+    <ul class="menu" id="row-menu" role="menu" hidden></ul>
+
+    <!-- Ajouter : lien, puis film (versions) ou liste (emplacement). -->
+    <dialog id="add-sheet" class="sheet">
+      <form method="dialog" id="link-step" class="step">
+        <h2>Ajouter un film ou une liste</h2>
+        <input type="text" id="link" class="wide" placeholder="https://letterboxd.com/…" autocapitalize="off" spellcheck="false" />
+        <p class="muted hint" id="link-hint"></p>
+        <p class="error hint" id="link-error" hidden></p>
+        <div class="actions">
+          <button type="button" class="btn" data-cancel>Annuler</button>
+          <button type="submit" class="btn primary" id="link-search">Rechercher</button>
+        </div>
+      </form>
+
+      <form method="dialog" id="film-step" class="step" hidden>
+        <div class="film-head">
+          <img id="film-cover" alt="" />
+          <div>
+            <h2 id="film-title"></h2>
+            <p class="muted" id="film-year"></p>
+            <p class="muted hint" id="film-hint"></p>
+          </div>
+        </div>
+        <table class="versions" id="versions">
+          <thead><tr><th>Qualité</th><th>Source</th><th>Codec</th><th>Taille</th><th>Seeds</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <p class="error hint" id="film-error" hidden></p>
+        <div class="actions">
+          <button type="button" class="btn" data-cancel>Annuler</button>
+          <button type="submit" class="btn primary" id="film-download">Télécharger</button>
+        </div>
+      </form>
+
+      <form method="dialog" id="list-step" class="step" hidden>
+        <div class="list-head">
+          <div class="list-icon" aria-hidden="true">☰</div>
+          <div>
+            <h2 id="list-name"></h2>
+            <p class="muted" id="list-count"></p>
+          </div>
+        </div>
+        <div class="group row-field">
+          <span class="label">Emplacement</span>
+          <span class="path muted" id="list-location"></span>
+          <button type="button" class="btn" id="list-choose">Modifier…</button>
+        </div>
+        <p class="muted hint" id="list-hint"></p>
+        <p class="error hint" id="list-error" hidden></p>
+        <div class="actions">
+          <button type="button" class="btn" data-cancel>Annuler</button>
+          <button type="submit" class="btn primary" id="list-import">Tout télécharger</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Films de listes non téléchargés. -->
+    <dialog id="missing-sheet" class="sheet wide-sheet">
+      <div class="sheet-head">
+        <h2>Films non téléchargés</h2>
+        <p class="muted">Réessaie une liste pour retenter ses films : ceux déjà téléchargés sont ignorés.</p>
+      </div>
+      <div id="missing-list" class="missing-list" tabindex="0" role="listbox" aria-multiselectable="true"></div>
+      <div class="actions sheet-foot">
+        <button type="button" class="btn" id="missing-clear">Vider</button>
+        <span class="muted small-hint">⌫ retire les films sélectionnés</span>
+        <span class="spacer"></span>
+        <button type="button" class="btn primary" id="missing-ok">OK</button>
+      </div>
+    </dialog>
+
+    <!-- Confirmation d'un retrait : Entrée retire, Échap annule. -->
+    <dialog id="confirm" class="alert">
+      <form method="dialog">
+        <h2 id="confirm-title"></h2>
+        <p class="muted" id="confirm-message"></p>
+        <div class="actions">
+          <button type="submit" class="btn" value="cancel">Annuler</button>
+          <button type="submit" class="btn primary danger" value="ok" id="confirm-ok" autofocus></button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Erreur. -->
+    <dialog id="alert" class="alert">
+      <form method="dialog">
+        <h2>todown</h2>
+        <p id="alert-message" class="pre"></p>
+        <div class="actions"><button type="submit" class="btn primary" autofocus>OK</button></div>
+      </form>
+    </dialog>
+  </div>
   <script type="module" src="/onboarding.ts"></script>
 </body>
 </html>

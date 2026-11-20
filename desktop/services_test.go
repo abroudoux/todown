@@ -14,13 +14,14 @@ import (
 
 // fakeHost is the host's setup API, in memory.
 type fakeHost struct {
-	mu         sync.Mutex
-	state      setup.SetupState
-	installErr error
-	dirErr     error
-	finished   bool
-	skipped    bool
-	pings      int
+	mu          sync.Mutex
+	state       setup.SetupState
+	installErr  error
+	dirErr      error
+	finished    bool
+	skipped     bool
+	pings       int
+	reinstalled bool
 }
 
 func (f *fakeHost) SetupState(context.Context) (setup.SetupState, error) {
@@ -70,6 +71,32 @@ func (f *fakeHost) SkipOpenSubtitles(context.Context) error {
 func (f *fakeHost) FinishSetup(context.Context) error {
 	f.finished = true
 	f.state.Done = true
+	return nil
+}
+
+func (f *fakeHost) ClearOpenSubtitles(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.state.OpenSubtitles, f.state.OpenSubtitlesUser = setup.OpenSubtitlesMissing, ""
+	return nil
+}
+
+func (f *fakeHost) SetEngine(_ context.Context, engine string) error {
+	if engine != "embedded" && engine != "transmission" {
+		return errors.New("moteur inconnu : " + engine)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.state.Engine = engine
+	return nil
+}
+
+func (f *fakeHost) ReinstallTools(_ context.Context, progress func(string, int64, int64)) error {
+	if f.installErr != nil {
+		return f.installErr
+	}
+	f.reinstalled = true
+	progress("ffmpeg", 100, 100)
 	return nil
 }
 

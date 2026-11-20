@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/abroudoux/todown/internal/client"
 	"github.com/abroudoux/todown/internal/setup"
 	"github.com/abroudoux/todown/internal/tools"
 )
@@ -29,6 +29,9 @@ type setupHost interface {
 	SetOpenSubtitles(ctx context.Context, user, pass string) error
 	SkipOpenSubtitles(ctx context.Context) error
 	FinishSetup(ctx context.Context) error
+	ClearOpenSubtitles(ctx context.Context) error
+	SetEngine(ctx context.Context, engine string) error
+	ReinstallTools(ctx context.Context, progress func(tool string, done, total int64)) error
 	Ping(ctx context.Context) error
 }
 
@@ -39,19 +42,27 @@ type Setup struct {
 	emit    func(name string, data any)
 	// pickDir shows the native folder picker; "" means cancelled.
 	pickDir func(title, start string) (string, error)
+	// autostart registers the app to open with the session (nil: not
+	// available).
+	autostart autostarter
+	home      string
 
 	mu   sync.Mutex
 	host setupHost
 }
 
-// NewSetup reaches the host through package client (which starts it when
-// it does not answer).
-func NewSetup(emit func(name string, data any), pickDir func(title, start string) (string, error)) *Setup {
-	return &Setup{
-		connect: func(ctx context.Context) (setupHost, error) { return client.Connect(ctx) },
-		emit:    emit,
-		pickDir: pickDir,
-	}
+// autostarter is the « Lancer au démarrage de la session » switch
+// (*application.AutostartManager).
+type autostarter interface {
+	IsEnabled() (bool, error)
+	Enable() error
+	Disable() error
+}
+
+// NewSetup reaches the host through connect (shared with Todown).
+func NewSetup(connect func(ctx context.Context) (setupHost, error), emit func(name string, data any), pickDir func(title, start string) (string, error), autostart autostarter) *Setup {
+	home, _ := os.UserHomeDir()
+	return &Setup{connect: connect, emit: emit, pickDir: pickDir, autostart: autostart, home: home}
 }
 
 // ToolStatus is the state of a tool on the tools screen.
@@ -172,15 +183,22 @@ func (s *Setup) InstallMissing(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	err = h.InstallMissing(ctx, func(tool string, done, total int64) {
-		p := Progress{Tool: tool, Done: done, Total: total}
-		if total > 0 {
-			p.Percent = int(min(100, done*100/total))
-		}
-		if s.emit != nil {
-			s.emit(ProgressEvent, p)
-		}
-	})
+	return installError(h.InstallMissing(ctx, s.progress))
+}
+
+// progress sends one setup:progress event.
+func (s *Setup) progress(tool string, done, total int64) {
+	p := Progress{Tool: tool, Done: done, Total: total}
+	if total > 0 {
+		p.Percent = int(min(100, done*100/total))
+	}
+	if s.emit != nil {
+		s.emit(ProgressEvent, p)
+	}
+}
+
+// installError says « Pas de connexion internet » when offline.
+func installError(err error) error {
 	if err != nil && strings.Contains(err.Error(), tools.OfflineMsg) {
 		return errors.New("Pas de connexion internet")
 	}

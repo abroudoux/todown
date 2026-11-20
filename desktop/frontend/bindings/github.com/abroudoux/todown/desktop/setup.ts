@@ -24,6 +24,13 @@ export function ChooseFilmsDir(): $CancellablePromise<string> {
 }
 
 /**
+ * ClearOpenSubtitles is « Supprimer le compte ».
+ */
+export function ClearOpenSubtitles(): $CancellablePromise<void> {
+    return $Call.ByID(3339279089);
+}
+
+/**
  * Finish ends the onboarding: the tools must be installed and the films
  * folder usable; the OpenSubtitles account is optional.
  */
@@ -40,6 +47,28 @@ export function InstallMissing(): $CancellablePromise<void> {
 }
 
 /**
+ * ReinstallTools downloads again the tools todown can download; progress
+ * goes out as setup:progress events.
+ */
+export function ReinstallTools(): $CancellablePromise<void> {
+    return $Call.ByID(1095830032);
+}
+
+/**
+ * SetAutostart is « Lancer au démarrage de la session ».
+ */
+export function SetAutostart(on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1236457970, on);
+}
+
+/**
+ * SetEngine chooses the download engine, used from the host's next start.
+ */
+export function SetEngine(engine: string): $CancellablePromise<void> {
+    return $Call.ByID(2997140255, engine);
+}
+
+/**
  * SetFilmsDir chooses dir as the films folder (created if needed); the
  * error says why the host refused it.
  */
@@ -53,6 +82,13 @@ export function SetFilmsDir(dir: string): $CancellablePromise<void> {
  */
 export function SetOpenSubtitles(user: string, pass: string): $CancellablePromise<void> {
     return $Call.ByID(2704225686, user, pass);
+}
+
+/**
+ * Settings reads what the settings window shows.
+ */
+export function Settings(): $CancellablePromise<$models.SettingsView> {
+    return $Call.ByID(2677845678);
 }
 
 /**

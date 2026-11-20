@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <title>Réglages</title>
+</head>
+<body class="settings">
+  <main id="settings" aria-live="polite">
+    <p class="muted" id="settings-loading">Chargement…</p>
+    <p class="error" id="settings-error" hidden></p>
+
+    <div id="settings-body" hidden>
+      <h2>Dossier des films</h2>
+      <div class="group row-field">
+        <span class="path" id="films-dir"></span>
+        <button type="button" class="btn" id="films-dir-choose">Modifier…</button>
+      </div>
+      <p class="error hint" id="films-dir-error" hidden></p>
+      <p class="muted hint" id="films-dir-hint"></p>
+
+      <h2>Compte OpenSubtitles</h2>
+      <div class="group">
+        <div class="line">
+          <span class="name" id="account"></span>
+          <button type="button" class="btn" id="account-delete" hidden>Supprimer le compte</button>
+        </div>
+        <p class="muted line-note" id="account-storage"></p>
+        <form class="fields" id="account-form" autocomplete="off">
+          <label>Identifiant (pas l'email)
+            <input type="text" id="account-user" autocapitalize="off" spellcheck="false" />
+          </label>
+          <label>Mot de passe
+            <input type="password" id="account-pass" />
+          </label>
+          <div class="form-actions">
+            <a href="#" id="account-signup">Créer un compte</a>
+            <span class="spacer"></span>
+            <button type="submit" class="btn" id="account-save">Vérifier et enregistrer</button>
+          </div>
+        </form>
+      </div>
+      <p class="error hint" id="account-error" hidden></p>
+      <p class="notice ok hint" id="account-ok" hidden></p>
+      <p class="muted hint" id="account-hint"></p>
+
+      <h2>Outils</h2>
+      <ul class="group" id="tools-list"></ul>
+      <div id="tools-progress" class="progress" hidden>
+        <div class="bar"><div class="fill" id="tools-progress-fill"></div></div>
+        <p class="muted small" id="tools-progress-text"></p>
+      </div>
+      <p class="notice hint" id="tools-message" hidden></p>
+      <p class="error hint" id="tools-error" hidden></p>
+      <div class="inline-actions">
+        <button type="button" class="btn" id="tools-reinstall">Réinstaller</button>
+        <span class="muted" id="tools-reinstall-help"></span>
+      </div>
+
+      <h2>Démarrage</h2>
+      <div class="group">
+        <label class="line check-line">
+          <span>Lancer au démarrage de la session</span>
+          <input type="checkbox" id="autostart" />
+        </label>
+      </div>
+      <p class="error hint" id="autostart-error" hidden></p>
+      <p class="muted hint" id="autostart-note"></p>
+
+      <details id="advanced">
+        <summary>Avancé</summary>
+        <h2>Moteur de téléchargement</h2>
+        <div class="group" id="engines"></div>
+        <p class="error hint" id="engine-error" hidden></p>
+        <p class="muted hint" id="engine-note"></p>
+      </details>
+    </div>
+  </main>
+
+  <dialog id="delete-account" class="alert">
+    <form method="dialog">
+      <h2>Supprimer le compte OpenSubtitles ?</h2>
+      <p class="muted">todown oublie l'identifiant et le mot de passe. Les sous-titres restent téléchargés, avec une limite plus basse (5 par jour sans compte).</p>
+      <div class="actions">
+        <button type="submit" class="btn" value="cancel">Annuler</button>
+        <button type="submit" class="btn primary danger" value="ok" autofocus>Supprimer</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="/settings.ts"></script>
+</body>
+</html>

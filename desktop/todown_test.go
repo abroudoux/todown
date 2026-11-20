@@ -1,0 +1,494 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/abroudoux/todown/internal/client"
+	"github.com/abroudoux/todown/internal/core"
+	"github.com/abroudoux/todown/internal/lists"
+)
+
+// fakeCore is the host's main API, in memory: a small core.
+type fakeCore struct {
+	mu        sync.Mutex
+	status    core.APIStatus
+	missing   core.APIMissingReport
+	resolved  map[string]core.APIResolved
+	added     []string // link|hash
+	imported  []string // link|parent
+	paused    map[string]bool
+	deleted   []string
+	removedM  []string
+	deleteErr []string
+}
+
+func newFakeCore() *fakeCore {
+	return &fakeCore{
+		status: core.APIStatus{
+			Transmission: true, Engine: "embedded", OutDir: "/films",
+			Downloads: []core.APIDownload{
+				{Hash: "dl", Name: "Husbands (1970)", State: "downloading", Progress: 0.5, Size: 2_000_000_000, Left: 1_000_000_000, Down: 1_500_000, Peers: 9, Seeders: 4, ETA: 3700, Job: &core.APIJobInfo{State: "pending"}},
+				{Hash: "done", Name: "Faces (1968)", State: "finished", Progress: 1, Size: 1_230_000_000, Job: &core.APIJobInfo{State: "done", Output: "/films/Faces (1968).mkv"}},
+			},
+			CanPauseAll: true, AllAction: "pause",
+		},
+		missing:  core.APIMissingReport{Missing: []lists.Missing{}},
+		resolved: map[string]core.APIResolved{},
+		paused:   map[string]bool{},
+	}
+}
+
+func (f *fakeCore) Status(context.Context) (core.APIStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.status, nil
+}
+
+func (f *fakeCore) Missing(context.Context) (core.APIMissingReport, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.missing, nil
+}
+
+func (f *fakeCore) Resolve(_ context.Context, link string) (core.APIResolved, error) {
+	r, ok := f.resolved[link]
+	if !ok {
+		return r, errors.New("film introuvable sur Letterboxd")
+	}
+	return r, nil
+}
+
+func (f *fakeCore) Add(_ context.Context, link, hash string, _ client.AddOptions) (core.APIJob, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.added = append(f.added, link+"|"+hash)
+	return core.APIJob{Hash: hash, State: "pending"}, nil
+}
+
+func (f *fakeCore) ImportList(_ context.Context, link, parent string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.imported = append(f.imported, link+"|"+parent)
+	return nil
+}
+
+func (f *fakeCore) Pause(_ context.Context, hash string, pause bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.paused[hash] = pause
+	return nil
+}
+
+// PauseAll behaves like core.PauseAll + core.Status: everything unfinished
+// pauses and the global button offers to resume.
+func (f *fakeCore) PauseAll(_ context.Context, pause bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status.Paused = pause
+	for i, d := range f.status.Downloads {
+		if d.Progress < 1 {
+			if pause {
+				f.status.Downloads[i].State = "paused"
+			} else {
+				f.status.Downloads[i].State = "downloading"
+			}
+		}
+	}
+	f.status.CanPauseAll, f.status.CanResumeAll = !pause, pause
+	f.status.AllAction = map[bool]string{true: "resume", false: "pause"}[pause]
+	return nil
+}
+
+func (f *fakeCore) Delete(_ context.Context, hashes ...string) (core.DeleteResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, hashes...)
+	return core.DeleteResult{Deleted: len(hashes), Errors: append([]string{}, f.deleteErr...)}, nil
+}
+
+func (f *fakeCore) RemoveMissing(_ context.Context, ids ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removedM = append(f.removedM, ids...)
+	return nil
+}
+
+func (f *fakeCore) ClearMissing(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.missing.Missing = nil
+	return nil
+}
+
+type opened struct{ revealed, opened []string }
+
+func newTodown(f *fakeCore) (*Todown, *opened) {
+	o := &opened{}
+	return &Todown{
+		connect: func(context.Context) (todownHost, error) { return f, nil },
+		reveal:  func(p string) error { o.revealed = append(o.revealed, p); return nil },
+		open:    func(p string) error { o.opened = append(o.opened, p); return nil },
+		exists:  func(p string) bool { return strings.HasPrefix(p, "/films") },
+		home:    "/Users/marie",
+	}, o
+}
+
+// Brief, step 1: PauseAll then Status().AllAction == "resume".
+func TestPauseAllThenStatusOffersResume(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTodown(newFakeCore())
+	v, err := s.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.AllAction != "pause" || v.AllLabel != "Tout mettre en pause" || !v.AllEnabled {
+		t.Fatalf("avant: %q %q %v", v.AllAction, v.AllLabel, v.AllEnabled)
+	}
+	if err := s.PauseAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v, _ = s.Status(ctx)
+	if v.AllAction != "resume" || v.AllLabel != "Tout reprendre" {
+		t.Fatalf("après PauseAll: %q %q", v.AllAction, v.AllLabel)
+	}
+	if v.Rows[0].Badge != "En pause" || !v.Rows[0].Paused || v.Rows[0].ToggleLabel != "Reprendre" {
+		t.Fatalf("ligne en pause: %+v", v.Rows[0])
+	}
+	if err := s.ResumeAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ = s.Status(ctx); v.AllAction != "pause" {
+		t.Fatalf("après ResumeAll: %q", v.AllAction)
+	}
+}
+
+// Brief, step 1: ImportList passes the chosen location on.
+func TestImportListPassesLocation(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	s, _ := newTodown(f)
+	if err := s.ImportList(ctx, "https://letterboxd.com/u/list/x/", "/Volumes/Externe/Films"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ImportList(ctx, "https://letterboxd.com/u/list/y/", ""); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://letterboxd.com/u/list/x/|/Volumes/Externe/Films", "https://letterboxd.com/u/list/y/|"}
+	if !reflect.DeepEqual(f.imported, want) {
+		t.Fatalf("importés = %v", f.imported)
+	}
+}
+
+func TestChooseListLocation(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTodown(newFakeCore())
+	var asked string
+	s.pickDir = func(title, start string) (string, error) { asked = start; return "", nil }
+	loc, err := s.ChooseListLocation(ctx, "/Users/marie/films", "Cassavetes")
+	if err != nil || loc.Parent != "" || asked != "/Users/marie/films" {
+		t.Fatalf("annulé: %+v %v (départ %q)", loc, err, asked)
+	}
+	s.pickDir = func(string, string) (string, error) { return "/Volumes/Externe", nil }
+	loc, _ = s.ChooseListLocation(ctx, "/Users/marie/films", "Cassavetes")
+	if loc.Parent != "/Volumes/Externe" || loc.Location != "/Volumes/Externe/Cassavetes" {
+		t.Fatalf("choisi: %+v", loc)
+	}
+}
+
+func TestResolveFilmPreselectsDefault(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	link := "https://letterboxd.com/film/a-child-is-waiting/"
+	f.resolved[link] = core.APIResolved{Kind: "film", Film: &core.APIFilm{
+		Title: "A Child Is Waiting", Year: 1963, Cover: "https://x/c.jpg", Default: "b",
+		Torrents: []core.APITorrent{
+			{Hash: "a", Quality: "720p", Type: "bluray", Codec: "x264", Size: "800 MB", Seeds: 3},
+			{Hash: "b", Quality: "1080p", Type: "bluray", Codec: "x264", Size: "1.6 GB", Seeds: 12},
+			{Hash: "c", Quality: "2160p", Type: "web", Codec: "x265", Size: "4 GB", Seeds: 1},
+		},
+	}}
+	s, _ := newTodown(f)
+	p, err := s.Resolve(ctx, "  "+link+"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Kind != "film" || p.Film == nil || p.Film.Selected != "b" || len(p.Film.Versions) != 3 || p.Link != link {
+		t.Fatalf("aperçu: %+v", p)
+	}
+	if p.Film.Year != "1963" || p.Film.Versions[1].Seeds != "12" || p.Film.Versions[1].Source != "bluray" {
+		t.Fatalf("film: %+v", p.Film)
+	}
+	if err := s.Add(ctx, link, "b"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.added, []string{link + "|b"}) {
+		t.Fatalf("ajoutés = %v", f.added)
+	}
+	// Without a default known among the versions, the last one (the best).
+	f.resolved[link].Film.Default = ""
+	if p, _ = s.Resolve(ctx, link); p.Film.Selected != "c" {
+		t.Fatalf("sans défaut: %q", p.Film.Selected)
+	}
+}
+
+func TestResolveList(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	link := "https://letterboxd.com/marie/list/cassavetes/"
+	f.resolved[link] = core.APIResolved{Kind: "list", List: &core.APIListShort{
+		URL: link, Name: "Cassavetes", Folder: "Cassavetes", Parent: "/Users/marie/films", Count: 12,
+	}}
+	s, _ := newTodown(f)
+	p, err := s.Resolve(ctx, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := p.List
+	if p.Kind != "list" || l == nil || l.Count != "12 films" || l.Location != "~/films/Cassavetes" || l.Parent != "/Users/marie/films" {
+		t.Fatalf("liste: %+v", p.List)
+	}
+}
+
+func TestResolveRefusesOtherLinks(t *testing.T) {
+	s, _ := newTodown(newFakeCore())
+	for _, l := range []string{"", "bonjour", "https://example.com/film/x/", "https://letterboxd.com.evil.io/film/x/"} {
+		if _, err := s.Resolve(context.Background(), l); err == nil || err.Error() != "Ce n'est pas un lien Letterboxd." {
+			t.Errorf("%q: %v", l, err)
+		}
+	}
+	for _, l := range []string{"https://boxd.it/abc", "https://www.letterboxd.com/film/x/"} {
+		if _, err := s.Resolve(context.Background(), l); err != nil && err.Error() == "Ce n'est pas un lien Letterboxd." {
+			t.Errorf("%q refusé", l)
+		}
+	}
+}
+
+func TestStatusRows(t *testing.T) {
+	s, _ := newTodown(newFakeCore())
+	v, err := s.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, done := v.Rows[0], v.Rows[1]
+	if dl.Badge != "50 %" || dl.Icon != "downloading" || !dl.ShowBar || !dl.CanToggle || dl.ToggleLabel != "Mettre en pause" || dl.CanPlay {
+		t.Fatalf("en cours: %+v", dl)
+	}
+	if dl.Line != "1 Go sur 2 Go · ↓ 1,5 Mo/s · 4/9 pairs · 1 h 1 min restantes" {
+		t.Fatalf("ligne en cours: %q", dl.Line)
+	}
+	if done.Badge != "Prêt" || done.Icon != "done" || done.ShowBar || done.CanToggle || !done.CanPlay {
+		t.Fatalf("prêt: %+v", done)
+	}
+	if done.Line != "1,23 Go · mkv + sous-titres FR/EN" {
+		t.Fatalf("ligne prête: %q", done.Line)
+	}
+	if !strings.Contains(v.AddHelp, shortcut("N")) || !strings.Contains(v.AddHint, shortcut("V")) || v.RevealLabel == "" || v.MenuShortcuts != (runtime.GOOS == "darwin") {
+		t.Fatalf("textes: %q %q %q", v.AddHelp, v.AddHint, v.RevealLabel)
+	}
+	if v.Down != "0 Ko/s" || v.Up != "0 Ko/s" || v.Message != "suivi en cours" || !v.EngineOK {
+		t.Fatalf("barre d'état: %q %q %q %v", v.Down, v.Up, v.Message, v.EngineOK)
+	}
+}
+
+func TestRowLabels(t *testing.T) {
+	for _, c := range []struct {
+		d           core.APIDownload
+		badge, line string
+		icon        string
+	}{
+		{core.APIDownload{State: "finished", Size: 512_000, Job: &core.APIJobInfo{State: "processing"}}, "Sous-titres…", "Recherche et synchronisation des sous-titres, création du mkv", "processing"},
+		{core.APIDownload{State: "finished", Job: &core.APIJobInfo{State: "failed", Error: "aucun sous-titre"}}, "Échec", "aucun sous-titre", "error"},
+		{core.APIDownload{State: "finished", Job: &core.APIJobInfo{State: "failed"}}, "Échec", "Échec du post-traitement", "error"},
+		{core.APIDownload{State: "finished", Job: &core.APIJobInfo{State: "quota"}}, "Quota sous-titres", "Quota OpenSubtitles atteint · reprise automatique", "processing"},
+		{core.APIDownload{State: "finished", Size: 999, Job: &core.APIJobInfo{State: "pending"}}, "En attente", "999 octets", "finished"},
+		{core.APIDownload{State: "finished", Size: 4_200_000}, "Terminé", "4,2 Mo", "finished"},
+		{core.APIDownload{State: "checking", Size: 10_000}, "Vérification", "10 Ko", "waiting"},
+		{core.APIDownload{State: "queued"}, "En file d'attente", "0 Ko", "waiting"},
+		{core.APIDownload{State: "error", Error: "disque plein"}, "Erreur", "disque plein", "error"},
+		{core.APIDownload{State: "removed", Job: &core.APIJobInfo{State: "done"}}, "Prêt", "mkv + sous-titres FR/EN", "done"},
+		{core.APIDownload{State: "removed", Job: &core.APIJobInfo{State: "pending"}}, "", "Retiré du moteur de téléchargement", "downloading"},
+		{core.APIDownload{State: "paused", Size: 3_000_000_000, Left: 1_000_000_000}, "En pause", "2 Go sur 3 Go", "paused"},
+	} {
+		r := row(c.d)
+		if r.Badge != c.badge || r.Line != c.line || r.Icon != c.icon {
+			t.Errorf("%s/%v: %q · %q · %q", c.d.State, c.d.Job, r.Badge, r.Line, r.Icon)
+		}
+	}
+}
+
+func TestStatusBarMessages(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	s, _ := newTodown(f)
+	f.missing.Importing = "Cassavetes"
+	if v, _ := s.Status(ctx); v.Message != "import de « Cassavetes » en cours…" || v.Missing.CanRetry {
+		t.Fatalf("import: %q (réessai %v)", v.Message, v.Missing.CanRetry)
+	}
+	f.missing.Importing = ""
+	f.status.Transmission = false
+	if v, _ := s.Status(ctx); v.Message != "moteur de téléchargement arrêté" || v.EngineOK {
+		t.Fatalf("moteur arrêté: %q", v.Message)
+	}
+	f.status.Engine = "transmission"
+	if v, _ := s.Status(ctx); !strings.HasPrefix(v.Message, "transmission-daemon arrêté") || v.EngineHelp != "transmission-daemon arrêté" {
+		t.Fatalf("transmission arrêté: %q / %q", v.Message, v.EngineHelp)
+	}
+	f.status.Transmission = true
+	f.status.Paused = true
+	if v, _ := s.Status(ctx); v.Message != "tout est en pause" {
+		t.Fatalf("pause: %q", v.Message)
+	}
+}
+
+func TestMissingGroupedByList(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	f.missing.Missing = []lists.Missing{
+		{Slug: "a", Name: "A (1960)", List: "L1", URL: "u1", Reason: "pas sur YTS"},
+		{Slug: "b", Name: "B (1961)", List: "L2", URL: "u2", Reason: "pas sur YTS"},
+		{Slug: "c", Name: "C (1962)", List: "L1", URL: "u1", Reason: "aucune version"},
+	}
+	s, _ := newTodown(f)
+	v, _ := s.Status(ctx)
+	if v.MissingCount != 3 || v.MissingHelp != "3 films de listes n'ont pas pu être téléchargés" || !v.Missing.CanRetry {
+		t.Fatalf("compte: %d %q", v.MissingCount, v.MissingHelp)
+	}
+	g := v.Missing.Groups
+	if len(g) != 2 || g[0].List != "L1" || len(g[0].Films) != 2 || g[0].Films[1].ID != "u1/c" || g[1].URL != "u2" {
+		t.Fatalf("groupes: %+v", g)
+	}
+	if err := s.RemoveMissing(ctx, []string{"u1/a"}); err != nil || !reflect.DeepEqual(f.removedM, []string{"u1/a"}) {
+		t.Fatalf("retrait: %v %v", err, f.removedM)
+	}
+	if err := s.RetryList(ctx, "u2"); err != nil || !reflect.DeepEqual(f.imported, []string{"u2|"}) {
+		t.Fatalf("réessai: %v %v", err, f.imported)
+	}
+	if err := s.ClearMissing(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.Status(ctx); v.MissingCount != 0 || len(v.Missing.Groups) != 0 {
+		t.Fatalf("vidé: %+v", v.Missing)
+	}
+	f.missing.Missing = f.missing.Missing[:0]
+	f.missing.Missing = append(f.missing.Missing, lists.Missing{Slug: "a", URL: "u"})
+	if v, _ := s.Status(ctx); v.MissingHelp != "1 film de liste n'a pas pu être téléchargé" {
+		t.Fatalf("singulier: %q", v.MissingHelp)
+	}
+}
+
+func TestDeleteConfirmationAndErrors(t *testing.T) {
+	c := (&Todown{}).ConfirmDelete(1)
+	if c.Title != "Retirer ce film de todown ?" || c.Button != "Retirer" ||
+		c.Message != "Les téléchargements en cours sont arrêtés et leurs fichiers partiels effacés. Les films terminés restent sur ton disque." {
+		t.Fatalf("1: %+v", c)
+	}
+	if c := (&Todown{}).ConfirmDelete(3); c.Title != "Retirer ces 3 films de todown ?" {
+		t.Fatalf("3: %+v", c)
+	}
+	f := newFakeCore()
+	s, _ := newTodown(f)
+	if err := s.Delete(context.Background(), []string{"dl", "done"}); err != nil || !reflect.DeepEqual(f.deleted, []string{"dl", "done"}) {
+		t.Fatalf("retrait: %v %v", err, f.deleted)
+	}
+	f.deleteErr = []string{"Faces: conversion en cours, réessaie dans un instant", "B: x"}
+	if err := s.Delete(context.Background(), []string{"done"}); err == nil || err.Error() != "Faces: conversion en cours, réessaie dans un instant\nB: x" {
+		t.Fatalf("erreurs: %v", err)
+	}
+	if err := s.Delete(context.Background(), nil); err != nil {
+		t.Fatalf("sélection vide: %v", err)
+	}
+}
+
+func TestPlayAndReveal(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	f.status.Downloads = append(f.status.Downloads, core.APIDownload{Hash: "gone", State: "removed", Path: "/ailleurs/x"})
+	s, o := newTodown(f)
+	if err := s.Play(ctx, "done"); err != nil || !reflect.DeepEqual(o.opened, []string{"/films/Faces (1968).mkv"}) {
+		t.Fatalf("lecture: %v %v", err, o.opened)
+	}
+	// Not finished (and nothing on disk yet): Play shows the films folder.
+	if err := s.Play(ctx, "dl"); err != nil || len(o.opened) != 2 || o.opened[1] != "/films" {
+		t.Fatalf("lecture d'un film pas prêt: %v %v %v", err, o.opened, o.revealed)
+	}
+	if err := s.Reveal(ctx, "done"); err != nil || o.revealed[0] != "/films/Faces (1968).mkv" {
+		t.Fatalf("afficher: %v %v", err, o.revealed)
+	}
+	// The downloaded files when there is no mkv.
+	f.status.Downloads[0].Path = "/films/.partial/Husbands"
+	if err := s.Reveal(ctx, "dl"); err != nil || o.revealed[1] != "/films/.partial/Husbands" {
+		t.Fatalf("afficher les fichiers: %v %v", err, o.revealed)
+	}
+	// Nothing on disk: the films folder opens.
+	if err := s.Reveal(ctx, "gone"); err != nil || o.opened[2] != "/films" {
+		t.Fatalf("afficher sans fichier: %v %v", err, o.opened)
+	}
+	if err := s.Reveal(ctx, "inconnu"); err == nil {
+		t.Fatal("film inconnu affiché")
+	}
+	if err := s.OpenFilmsDir(ctx); err != nil || len(o.opened) != 4 {
+		t.Fatalf("dossier des films: %v %v", err, o.opened)
+	}
+}
+
+func TestPauseOneRow(t *testing.T) {
+	f := newFakeCore()
+	s, _ := newTodown(f)
+	if err := s.Pause(context.Background(), "dl", true); err != nil || !f.paused["dl"] {
+		t.Fatalf("pause: %v %v", err, f.paused)
+	}
+}
+
+func TestFormat(t *testing.T) {
+	for n, want := range map[int64]string{0: "0 Ko", 999: "999 octets", 1000: "1 Ko", 512_400: "512 Ko", 1_000_000: "1 Mo", 12_340_000: "12,3 Mo", 1_234_000_000: "1,23 Go", 2_000_000_000: "2 Go", 1_500_000_000_000: "1,5 To"} {
+		if got := formatBytes(n); got != want {
+			t.Errorf("formatBytes(%d) = %q, attendu %q", n, got, want)
+		}
+	}
+	for n, want := range map[int64]string{0: "", 42: "42 s", 120: "2 min", 3700: "1 h 1 min", 90000: "1 j 1 h"} {
+		if got := formatETA(n); got != want {
+			t.Errorf("formatETA(%d) = %q", n, got)
+		}
+	}
+	if got := shortHome("/Users/marie/films/x", "/Users/marie"); got != "~/films/x" {
+		t.Errorf("shortHome = %q", got)
+	}
+	if got := shortHome("/Users/mariette/x", "/Users/marie"); got != "/Users/mariette/x" {
+		t.Errorf("shortHome préfixe = %q", got)
+	}
+}
+
+func TestStatusConnectError(t *testing.T) {
+	s := &Todown{connect: func(context.Context) (todownHost, error) { return nil, errors.New("pas d'hôte") }}
+	if _, err := s.Status(context.Background()); err == nil {
+		t.Fatal("erreur attendue")
+	}
+}
+
+// The real files are checked with os.Stat by default.
+func TestDefaultExists(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f.mkv")
+	os.WriteFile(p, nil, 0o644)
+	if !fileExists(p) || fileExists(p+".x") {
+		t.Fatal("fileExists")
+	}
+}
+
+func TestShowSettings(t *testing.T) {
+	s, _ := newTodown(newFakeCore())
+	s.ShowSettings() // no window yet: nothing happens
+	shown := 0
+	s.showSettings = func() { shown++ }
+	s.ShowSettings()
+	if shown != 1 {
+		t.Fatalf("réglages ouverts %d fois", shown)
+	}
+}

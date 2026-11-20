@@ -1,14 +1,15 @@
-// First-launch onboarding. It only shows the state the Go service gives and
+// First-launch onboarding, then the main window (main.ts). It only shows the state the Go service gives and
 // calls it: every rule (what is installed, which folder, when Finish is
 // allowed) lives in Go.
 import "./style.css";
 import { Browser, Events } from "@wailsio/runtime";
 import { Setup, type OnboardingState } from "./bindings/github.com/abroudoux/todown/desktop";
 import { SetupProgress } from "./bindings/events";
+import { enterMain } from "./main";
 
 const SIGNUP_URL = "https://www.opensubtitles.com/fr/users/sign_up";
 
-type Screen = "loading" | "tools" | "folder" | "account" | "ready" | "home";
+type Screen = "loading" | "tools" | "folder" | "account" | "ready";
 const STEPS: Screen[] = ["tools", "folder", "account", "ready"];
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -200,7 +201,7 @@ $("ready-start").addEventListener("click", async () => {
   setError("ready-error", "");
   try {
     await busy($<HTMLButtonElement>("ready-start"), "Un instant…", () => Setup.Finish());
-    show("home");
+    enterMain();
   } catch (err) {
     setError("ready-error", message(err));
   }
@@ -215,7 +216,8 @@ async function start() {
   $("loading-text").hidden = false;
   try {
     const s = await refresh();
-    show(s.done ? "home" : "tools");
+    if (s.done) enterMain();
+    else show("tools");
   } catch (err) {
     $("loading-text").hidden = true;
     setError("loading-error", "Impossible de démarrer todown : " + message(err));

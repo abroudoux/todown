@@ -9,6 +9,16 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "menu:add".
+ */
+export const MenuAdd = "menu:add";
+
+/**
+ * Name of the custom event "menu:delete-selection".
+ */
+export const MenuDeleteSelection = "menu:delete-selection";
+
+/**
  * Name of the custom event "setup:progress".
  */
 export const SetupProgress = "setup:progress";

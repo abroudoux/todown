@@ -7,5 +7,11 @@ export default defineConfig({
     port: Number(process.env.WAILS_VITE_PORT) || 9245,
     strictPort: true,
   },
+  build: {
+    rollupOptions: {
+      // The main window and the settings window.
+      input: { main: "index.html", settings: "settings.html" },
+    },
+  },
   plugins: [wails("./bindings")],
 });

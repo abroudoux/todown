@@ -1,0 +1,188 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/abroudoux/todown/internal/setup"
+)
+
+// The settings window (⌘,): the same Setup service as the onboarding, with
+// what only the settings change.
+
+// SettingsTool is one tool of the settings.
+type SettingsTool struct {
+	Name   string     `json:"name"`
+	Status ToolStatus `json:"status"`
+	Label  string     `json:"label"`
+	Detail string     `json:"detail"` // « 7.1 · /opt/homebrew/bin/ffmpeg »
+}
+
+// EngineOption is one choice of download engine.
+type EngineOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+	Help  string `json:"help"`
+}
+
+// SettingsView is what the settings window shows.
+type SettingsView struct {
+	FilmsDir      string `json:"films_dir"`
+	FilmsDirShown string `json:"films_dir_shown"` // ~ for the home folder
+	FilmsDirError string `json:"films_dir_error"`
+	FilmsDirHint  string `json:"films_dir_hint"`
+
+	// OpenSubtitles account.
+	AccountState     string `json:"account_state"` // configured, skipped or missing
+	Account          string `json:"account"`       // « Compte : marie » or « Aucun compte »
+	AccountUser      string `json:"account_user"`
+	AccountHint      string `json:"account_hint"`
+	Storage          string `json:"storage"` // keyring, file or env
+	StorageLabel     string `json:"storage_label"`
+	CanEditAccount   bool   `json:"can_edit_account"`
+	CanDeleteAccount bool   `json:"can_delete_account"`
+
+	Tools         []SettingsTool `json:"tools"`
+	ToolsMessage  string         `json:"tools_message"`
+	CanReinstall  bool           `json:"can_reinstall"`
+	ReinstallHelp string         `json:"reinstall_help"`
+
+	Engine     string         `json:"engine"`
+	Engines    []EngineOption `json:"engines"`
+	EngineNote string         `json:"engine_note"`
+
+	Autostart          bool   `json:"autostart"`
+	AutostartAvailable bool   `json:"autostart_available"`
+	AutostartNote      string `json:"autostart_note"`
+}
+
+// Settings reads what the settings window shows.
+func (s *Setup) Settings(ctx context.Context) (SettingsView, error) {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return SettingsView{}, err
+	}
+	st, err := h.SetupState(ctx)
+	if err != nil {
+		return SettingsView{}, err
+	}
+	return s.settingsView(st), nil
+}
+
+func (s *Setup) settingsView(st setup.SetupState) SettingsView {
+	ob := view(st)
+	v := SettingsView{
+		FilmsDir:      st.FilmsDir,
+		FilmsDirShown: shortHome(st.FilmsDir, s.home),
+		FilmsDirError: st.FilmsDirError,
+		FilmsDirHint:  "Emplacement par défaut des films et des listes. Tu peux en choisir un autre à chaque import de liste.",
+		AccountState:  st.OpenSubtitles,
+		AccountUser:   st.OpenSubtitlesUser,
+		AccountHint:   "Gratuit. Il sert à télécharger les sous-titres FR et EN (20 par jour avec un compte, 5 sans).",
+		Storage:       st.OpenSubtitlesStorage,
+		ToolsMessage:  ob.ToolsMessage,
+		Engine:        st.Engine,
+		Engines: []EngineOption{
+			{Value: "embedded", Label: "Intégré (recommandé)", Help: "Télécharge dans todown, sans rien installer."},
+			{Value: "transmission", Label: "Transmission", Help: "Passe par transmission-daemon, à installer et lancer toi-même (TRANSMISSION_URL, TRANSMISSION_USER, TRANSMISSION_PASS)."},
+		},
+		EngineNote: "Le nouveau moteur est utilisé au prochain démarrage de todown : quitte l'app une fois les téléchargements terminés, puis rouvre-la. Les téléchargements en cours restent dans l'ancien moteur.",
+	}
+	if v.Engine == "" {
+		v.Engine = "embedded"
+	}
+
+	configured := st.OpenSubtitles == setup.OpenSubtitlesConfigured
+	if configured && st.OpenSubtitlesUser != "" {
+		v.Account = "Compte : " + st.OpenSubtitlesUser
+	} else {
+		v.Account = "Aucun compte"
+	}
+	switch st.OpenSubtitlesStorage {
+	case "env":
+		v.StorageLabel = "Défini par les variables d'environnement OPENSUBTITLES_USERNAME et OPENSUBTITLES_PASSWORD."
+	case "file":
+		v.StorageLabel = "Enregistré dans un fichier lisible par toi seul (aucun trousseau disponible sur ce système)."
+	default:
+		v.StorageLabel = "Enregistré dans le trousseau du système."
+	}
+	v.CanEditAccount = st.OpenSubtitlesStorage != "env"
+	v.CanDeleteAccount = configured && v.CanEditAccount
+
+	for i, t := range st.Tools {
+		row := ob.Tools[i]
+		var detail []string
+		if t.Version != "" {
+			detail = append(detail, t.Version)
+		}
+		if t.Path != "" {
+			detail = append(detail, t.Path)
+		}
+		v.Tools = append(v.Tools, SettingsTool{Name: t.Name, Status: row.Status, Label: row.Label, Detail: strings.Join(detail, " · ")})
+		v.CanReinstall = v.CanReinstall || t.Installable
+	}
+	if !v.CanReinstall {
+		v.ReinstallHelp = "Aucun outil n'est encore téléchargeable pour cette plateforme : todown utilise ceux de ton système."
+	}
+
+	switch {
+	case s.autostart == nil:
+		v.AutostartNote = "Non disponible sur ce système."
+	default:
+		on, err := s.autostart.IsEnabled()
+		if err != nil {
+			v.AutostartNote = "Non disponible sur ce système."
+		} else {
+			v.Autostart, v.AutostartAvailable = on, true
+			v.AutostartNote = "todown s'ouvre à l'ouverture de ta session, pour reprendre les téléchargements."
+		}
+	}
+	return v
+}
+
+// ClearOpenSubtitles is « Supprimer le compte ».
+func (s *Setup) ClearOpenSubtitles(ctx context.Context) error {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return err
+	}
+	return h.ClearOpenSubtitles(ctx)
+}
+
+// SetEngine chooses the download engine, used from the host's next start.
+func (s *Setup) SetEngine(ctx context.Context, engine string) error {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return err
+	}
+	return h.SetEngine(ctx, engine)
+}
+
+// ReinstallTools downloads again the tools todown can download; progress
+// goes out as setup:progress events.
+func (s *Setup) ReinstallTools(ctx context.Context) error {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return err
+	}
+	return installError(h.ReinstallTools(ctx, s.progress))
+}
+
+// SetAutostart is « Lancer au démarrage de la session ».
+func (s *Setup) SetAutostart(on bool) error {
+	if s.autostart == nil {
+		return errors.New("lancement au démarrage de la session non disponible sur ce système")
+	}
+	var err error
+	if on {
+		err = s.autostart.Enable()
+	} else {
+		err = s.autostart.Disable()
+	}
+	if err != nil {
+		return fmt.Errorf("lancement au démarrage de la session : %w", err)
+	}
+	return nil
+}

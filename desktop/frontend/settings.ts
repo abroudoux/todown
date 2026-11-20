@@ -1,0 +1,212 @@
+// The settings window. Like the rest of the app it shows what the Go
+// service gives (SettingsView) and calls it.
+import "./style.css";
+import { Browser, Events } from "@wailsio/runtime";
+import { Setup, type SettingsView } from "./bindings/github.com/abroudoux/todown/desktop";
+import { SetupProgress } from "./bindings/events";
+
+const SIGNUP_URL = "https://www.opensubtitles.com/fr/users/sign_up";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+function message(err: unknown): string {
+  if (err && typeof err === "object" && "message" in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return String(err);
+}
+
+function setText(id: string, text: string) {
+  const e = $(id);
+  e.textContent = text;
+  e.hidden = text === "";
+}
+
+let view: SettingsView | null = null;
+let reinstalling = false;
+
+async function refresh() {
+  try {
+    view = await Setup.Settings();
+    render();
+    $("settings-loading").hidden = true;
+    $("settings-body").hidden = false;
+    setText("settings-error", "");
+  } catch (err) {
+    $("settings-loading").hidden = true;
+    setText("settings-error", "Impossible de joindre todown : " + message(err));
+  }
+}
+
+function render() {
+  const v = view!;
+  // LRM marks keep the slashes in place in the right-to-left field.
+  $("films-dir").textContent = "‎" + v.films_dir_shown + "‎";
+  $("films-dir").title = v.films_dir;
+  setText("films-dir-error", v.films_dir_error);
+  $("films-dir-hint").textContent = v.films_dir_hint;
+
+  $("account").textContent = v.account;
+  $("account-storage").textContent = v.storage_label;
+  $("account-delete").hidden = !v.can_delete_account;
+  $("account-form").hidden = !v.can_edit_account;
+  $("account-hint").textContent = v.account_hint;
+  const user = $<HTMLInputElement>("account-user");
+  if (document.activeElement !== user && user.value === "") user.value = v.account_user;
+
+  const list = $("tools-list");
+  list.replaceChildren(
+    ...(v.tools ?? []).map((t) => {
+      const li = document.createElement("li");
+      const left = document.createElement("div");
+      const name = document.createElement("div");
+      name.className = "name";
+      name.textContent = t.name;
+      const detail = document.createElement("div");
+      detail.className = "muted small-line";
+      detail.textContent = t.detail;
+      left.append(name, detail);
+      const state = document.createElement("span");
+      state.className = "state " + t.status;
+      state.textContent = t.label;
+      li.append(left, state);
+      return li;
+    }),
+  );
+  setText("tools-message", v.tools_message);
+  $<HTMLButtonElement>("tools-reinstall").disabled = !v.can_reinstall || reinstalling;
+  $("tools-reinstall-help").textContent = v.reinstall_help;
+
+  const auto = $<HTMLInputElement>("autostart");
+  auto.checked = v.autostart;
+  auto.disabled = !v.autostart_available;
+  $("autostart-note").textContent = v.autostart_note;
+
+  const engines = $("engines");
+  engines.replaceChildren(
+    ...(v.engines ?? []).map((o) => {
+      const label = document.createElement("label");
+      label.className = "line radio-line";
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "engine";
+      input.value = o.value;
+      input.checked = o.value === v.engine;
+      input.addEventListener("change", () => setEngine(o.value));
+      const text = document.createElement("div");
+      const title = document.createElement("div");
+      title.className = "name";
+      title.textContent = o.label;
+      const help = document.createElement("div");
+      help.className = "muted small-line";
+      help.textContent = o.help;
+      text.append(title, help);
+      label.append(input, text);
+      return label;
+    }),
+  );
+  $("engine-note").textContent = v.engine_note;
+}
+
+$("films-dir-choose").addEventListener("click", async () => {
+  setText("films-dir-error", "");
+  try {
+    await Setup.ChooseFilmsDir();
+  } catch (err) {
+    await refresh();
+    setText("films-dir-error", message(err));
+    return;
+  }
+  await refresh();
+});
+
+$("account-signup").addEventListener("click", (e) => {
+  e.preventDefault();
+  Browser.OpenURL(SIGNUP_URL);
+});
+$("account-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  setText("account-error", "");
+  setText("account-ok", "");
+  const pass = $<HTMLInputElement>("account-pass");
+  const button = $<HTMLButtonElement>("account-save");
+  button.disabled = true;
+  button.textContent = "Vérification…";
+  try {
+    await Setup.SetOpenSubtitles($<HTMLInputElement>("account-user").value, pass.value);
+    setText("account-ok", "Compte vérifié et enregistré.");
+  } catch (err) {
+    setText("account-error", message(err));
+  } finally {
+    pass.value = ""; // never kept in the page
+    button.disabled = false;
+    button.textContent = "Vérifier et enregistrer";
+    await refresh();
+  }
+});
+$("account-delete").addEventListener("click", () => {
+  const d = $<HTMLDialogElement>("delete-account");
+  d.returnValue = "";
+  d.showModal();
+});
+$("delete-account").addEventListener("close", async () => {
+  if ($<HTMLDialogElement>("delete-account").returnValue !== "ok") return;
+  setText("account-error", "");
+  setText("account-ok", "");
+  try {
+    await Setup.ClearOpenSubtitles();
+    $<HTMLInputElement>("account-user").value = "";
+  } catch (err) {
+    setText("account-error", message(err));
+  }
+  await refresh();
+});
+
+$("tools-reinstall").addEventListener("click", async () => {
+  reinstalling = true;
+  setText("tools-error", "");
+  $("tools-progress").hidden = false;
+  $("tools-progress-fill").style.width = "0%";
+  $("tools-progress-text").textContent = "Préparation…";
+  render();
+  try {
+    await Setup.ReinstallTools();
+  } catch (err) {
+    setText("tools-error", message(err));
+  } finally {
+    reinstalling = false;
+    $("tools-progress").hidden = true;
+    await refresh();
+  }
+});
+Events.On(SetupProgress, (ev) => {
+  const p = ev.data;
+  $("tools-progress-fill").style.width = p.percent + "%";
+  $("tools-progress-text").textContent = p.total > 0 ? `${p.tool} — ${p.percent} %` : `${p.tool}…`;
+});
+
+$("autostart").addEventListener("change", async () => {
+  setText("autostart-error", "");
+  try {
+    await Setup.SetAutostart($<HTMLInputElement>("autostart").checked);
+  } catch (err) {
+    setText("autostart-error", message(err));
+  }
+  await refresh();
+});
+
+async function setEngine(engine: string) {
+  setText("engine-error", "");
+  try {
+    await Setup.SetEngine(engine);
+  } catch (err) {
+    setText("engine-error", message(err));
+  }
+  await refresh();
+}
+
+document.addEventListener("contextmenu", (e) => {
+  if (!(e.target as HTMLElement).closest("input")) e.preventDefault();
+});
+window.addEventListener("focus", refresh);
+refresh();

@@ -12,6 +12,8 @@ import type * as main$0 from "../../../../abroudoux/todown/desktop/models.js";
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "menu:add": void;
+            "menu:delete-selection": void;
             "setup:progress": main$0.Progress;
         }
     }

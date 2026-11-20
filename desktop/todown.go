@@ -1,0 +1,421 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/abroudoux/todown/internal/client"
+	"github.com/abroudoux/todown/internal/core"
+)
+
+// todownHost is the part of the host's API the main window uses
+// (*client.Client).
+type todownHost interface {
+	Status(ctx context.Context) (core.APIStatus, error)
+	Missing(ctx context.Context) (core.APIMissingReport, error)
+	Resolve(ctx context.Context, link string) (core.APIResolved, error)
+	Add(ctx context.Context, link, hash string, o client.AddOptions) (core.APIJob, error)
+	ImportList(ctx context.Context, link, parent string) error
+	Pause(ctx context.Context, hash string, pause bool) error
+	PauseAll(ctx context.Context, pause bool) error
+	Delete(ctx context.Context, hashes ...string) (core.DeleteResult, error)
+	RemoveMissing(ctx context.Context, ids ...string) error
+	ClearMissing(ctx context.Context) error
+}
+
+// Todown is the Wails service of the main window. Like Setup, it is a
+// client of the todown host and holds no logic of its own beyond turning
+// the host's answers into what the window shows.
+type Todown struct {
+	connect func(ctx context.Context) (todownHost, error)
+	// pickDir shows the native folder picker; "" means cancelled.
+	pickDir func(title, start string) (string, error)
+	// reveal shows a file in the file manager; open opens a file or a
+	// folder with its default app.
+	reveal func(path string) error
+	open   func(path string) error
+	exists func(path string) bool
+	home   string
+	// showSettings opens the settings window.
+	showSettings func()
+}
+
+// NewTodown reaches the host through connect (shared with Setup).
+func NewTodown(connect func(ctx context.Context) (todownHost, error), pickDir func(title, start string) (string, error), open func(path string) error) *Todown {
+	home, _ := os.UserHomeDir()
+	return &Todown{connect: connect, pickDir: pickDir, reveal: revealInFileManager, open: open, exists: fileExists, home: home}
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// Status is the main window: downloads, global button, status bar and the
+// films not downloaded.
+func (s *Todown) Status(ctx context.Context) (MainView, error) {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return MainView{}, err
+	}
+	st, err := h.Status(ctx)
+	if err != nil {
+		return MainView{}, err
+	}
+	m, err := h.Missing(ctx)
+	if err != nil {
+		return MainView{}, err
+	}
+	return mainView(st, m), nil
+}
+
+// Missing is the « Non téléchargés » sheet alone.
+func (s *Todown) Missing(ctx context.Context) (MissingView, error) {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return MissingView{}, err
+	}
+	m, err := h.Missing(ctx)
+	if err != nil {
+		return MissingView{}, err
+	}
+	return missingView(m), nil
+}
+
+// Version is one line of the versions table of a film.
+type Version struct {
+	Hash    string `json:"hash"`
+	Quality string `json:"quality"`
+	Source  string `json:"source"`
+	Codec   string `json:"codec"`
+	Size    string `json:"size"`
+	Seeds   string `json:"seeds"`
+}
+
+// FilmPreview is the film sheet: Selected is the version picked by
+// default (the best quality, chosen by the host).
+type FilmPreview struct {
+	Title    string    `json:"title"`
+	Year     string    `json:"year"`
+	Cover    string    `json:"cover"`
+	Hint     string    `json:"hint"`
+	Versions []Version `json:"versions"`
+	Selected string    `json:"selected"`
+}
+
+// ListPreview is the list sheet: its films go to <Parent>/<Folder>.
+type ListPreview struct {
+	URL      string `json:"url"`
+	Name     string `json:"name"`
+	Count    string `json:"count"`
+	Folder   string `json:"folder"`
+	Parent   string `json:"parent"`
+	Location string `json:"location"` // <Parent>/<Folder>, ~ for the home folder
+	Hint     string `json:"hint"`
+}
+
+// Preview is what a link points to.
+type Preview struct {
+	Kind string       `json:"kind"` // film or list
+	Link string       `json:"link"` // the cleaned link, to give back to Add
+	Film *FilmPreview `json:"film"`
+	List *ListPreview `json:"list"`
+}
+
+// ErrNotLetterboxd is the answer to a link from elsewhere.
+var ErrNotLetterboxd = errors.New("Ce n'est pas un lien Letterboxd.")
+
+// letterboxdLink trims s and checks it is a Letterboxd link.
+func letterboxdLink(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", ErrNotLetterboxd
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "letterboxd.com", "www.letterboxd.com", "boxd.it":
+		return s, nil
+	}
+	return "", ErrNotLetterboxd
+}
+
+// Resolve looks up a Letterboxd link (typed, or dropped on the window).
+func (s *Todown) Resolve(ctx context.Context, link string) (Preview, error) {
+	link, err := letterboxdLink(link)
+	if err != nil {
+		return Preview{}, err
+	}
+	h, err := s.connect(ctx)
+	if err != nil {
+		return Preview{}, err
+	}
+	r, err := h.Resolve(ctx, link)
+	if err != nil {
+		return Preview{}, err
+	}
+	p := Preview{Kind: r.Kind, Link: link}
+	switch {
+	case r.Film != nil:
+		f := r.Film
+		fp := &FilmPreview{
+			Title: f.Title, Cover: f.Cover, Versions: []Version{},
+			Hint: "Choisis une version. Les sous-titres FR et EN seront ajoutés automatiquement.",
+		}
+		if f.Year > 0 {
+			fp.Year = strconv.Itoa(f.Year)
+		}
+		for _, t := range f.Torrents {
+			fp.Versions = append(fp.Versions, Version{Hash: t.Hash, Quality: t.Quality, Source: t.Type, Codec: t.Codec, Size: t.Size, Seeds: strconv.Itoa(t.Seeds)})
+			if t.Hash == f.Default {
+				fp.Selected = t.Hash
+			}
+		}
+		if fp.Selected == "" && len(f.Torrents) > 0 {
+			fp.Selected = f.Torrents[len(f.Torrents)-1].Hash
+		}
+		p.Film = fp
+	case r.List != nil:
+		l := r.List
+		p.List = &ListPreview{
+			URL: l.URL, Name: l.Name, Folder: l.Folder, Parent: l.Parent,
+			Count:    filmsCount(l.Count),
+			Location: shortHome(filepath.Join(l.Parent, l.Folder), s.home),
+			Hint:     "Tous les films de la liste sont téléchargés d'un coup dans un dossier à son nom, avec les sous-titres FR et EN. Ceux que tu as déjà sont ignorés.",
+		}
+	}
+	return p, nil
+}
+
+func filmsCount(n int) string {
+	if n == 1 {
+		return "1 film"
+	}
+	return strconv.Itoa(n) + " films"
+}
+
+// Add downloads the version hash of the film at link.
+func (s *Todown) Add(ctx context.Context, link, hash string) error {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = h.Add(ctx, link, hash, client.AddOptions{})
+	return err
+}
+
+// ImportList downloads every film of the list into <parent>/<list name>;
+// parent "" is the host's default (last place used for this list, else the
+// films folder). It returns once the import has started.
+func (s *Todown) ImportList(ctx context.Context, link, parent string) error {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	return h.ImportList(ctx, link, parent)
+}
+
+// ListLocation is a place chosen for a list; Parent "" means cancelled.
+type ListLocation struct {
+	Parent   string `json:"parent"`
+	Location string `json:"location"`
+}
+
+// ChooseListLocation is « Modifier… » of the list sheet: the native folder
+// picker, from the current place.
+func (s *Todown) ChooseListLocation(ctx context.Context, parent, folder string) (ListLocation, error) {
+	if s.pickDir == nil {
+		return ListLocation{}, errors.New("sélecteur de dossier indisponible")
+	}
+	dir, err := s.pickDir("Emplacement de la liste", parent)
+	if err != nil {
+		return ListLocation{}, fmt.Errorf("sélecteur de dossier : %w", err)
+	}
+	if dir == "" {
+		return ListLocation{}, nil
+	}
+	return ListLocation{Parent: dir, Location: shortHome(filepath.Join(dir, folder), s.home)}, nil
+}
+
+// Pause pauses (or resumes) one download.
+func (s *Todown) Pause(ctx context.Context, hash string, pause bool) error {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	return h.Pause(ctx, hash, pause)
+}
+
+func (s *Todown) PauseAll(ctx context.Context) error  { return s.pauseAll(ctx, true) }
+func (s *Todown) ResumeAll(ctx context.Context) error { return s.pauseAll(ctx, false) }
+
+func (s *Todown) pauseAll(ctx context.Context, pause bool) error {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	return h.PauseAll(ctx, pause)
+}
+
+// ShowSettings opens the settings window (the ⚙ button; ⌘, on macOS).
+func (s *Todown) ShowSettings() {
+	if s.showSettings != nil {
+		s.showSettings()
+	}
+}
+
+// ConfirmDelete is the confirmation shown before removing n films.
+func (s *Todown) ConfirmDelete(n int) Confirm { return confirmDelete(n) }
+
+// Delete removes the films from todown: downloads in progress stop and
+// their partial files go, finished films stay on disk. The error lists the
+// films that could not be removed, one per line.
+func (s *Todown) Delete(ctx context.Context, hashes []string) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	r, err := h.Delete(ctx, hashes...)
+	if err != nil {
+		return err
+	}
+	if len(r.Errors) > 0 {
+		return errors.New(strings.Join(r.Errors, "\n"))
+	}
+	return nil
+}
+
+func (s *Todown) RemoveMissing(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	return h.RemoveMissing(ctx, ids...)
+}
+
+func (s *Todown) ClearMissing(ctx context.Context) error {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	return h.ClearMissing(ctx)
+}
+
+// RetryList imports the list again, at its last place: the films already
+// there are skipped.
+func (s *Todown) RetryList(ctx context.Context, url string) error {
+	return s.ImportList(ctx, url, "")
+}
+
+// download finds a row of the host's status, and the films folder.
+func (s *Todown) download(ctx context.Context, hash string) (core.APIDownload, string, error) {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return core.APIDownload{}, "", err
+	}
+	st, err := h.Status(ctx)
+	if err != nil {
+		return core.APIDownload{}, "", err
+	}
+	for _, d := range st.Downloads {
+		if d.Hash == hash {
+			return d, st.OutDir, nil
+		}
+	}
+	return core.APIDownload{}, st.OutDir, errors.New("ce film n'est plus dans todown")
+}
+
+// Reveal shows the film in the file manager: the mkv when ready, else the
+// downloaded files, else the films folder. Only paths given by the host are
+// opened, never one from the page.
+func (s *Todown) Reveal(ctx context.Context, hash string) error {
+	d, outDir, err := s.download(ctx, hash)
+	if err != nil {
+		return err
+	}
+	if d.Job != nil && d.Job.Output != "" && s.exists(d.Job.Output) {
+		return s.reveal(d.Job.Output)
+	}
+	if d.Path != "" && s.exists(d.Path) {
+		return s.reveal(d.Path)
+	}
+	return s.open(outDir)
+}
+
+// Play opens the finished mkv with the default player (double-click, or
+// « Lire »); a film not ready yet is shown instead.
+func (s *Todown) Play(ctx context.Context, hash string) error {
+	d, _, err := s.download(ctx, hash)
+	if err != nil {
+		return err
+	}
+	if d.Job != nil && d.Job.State == "done" && d.Job.Output != "" && s.exists(d.Job.Output) {
+		return s.open(d.Job.Output)
+	}
+	return s.Reveal(ctx, hash)
+}
+
+// OpenFilmsDir opens the films folder.
+func (s *Todown) OpenFilmsDir(ctx context.Context) error {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	st, err := h.Status(ctx)
+	if err != nil {
+		return err
+	}
+	return s.open(st.OutDir)
+}
+
+// revealInFileManager selects path in the Finder or the Explorer; on Linux
+// it opens the folder holding it.
+func revealInFileManager(path string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", "-R", path)
+	case "windows":
+		cmd = exec.Command("explorer", "/select,"+path) // not tried on Windows
+	default:
+		cmd = exec.Command("xdg-open", filepath.Dir(path))
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
+}
+
+// sharedHost is the one connection to the host the services share.
+type sharedHost struct {
+	mu sync.Mutex
+	c  *client.Client
+}
+
+func (h *sharedHost) get(ctx context.Context) (*client.Client, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.c == nil {
+		c, err := client.Connect(ctx)
+		if err != nil {
+			return nil, err
+		}
+		h.c = c
+	}
+	return h.c, nil
+}
