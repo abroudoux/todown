@@ -49,6 +49,7 @@ jobs:
             curl
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-nasm
+            mingw-w64-x86_64-libiconv
 
       - name: Construire (Windows)
         if: matrix.goos == 'windows'

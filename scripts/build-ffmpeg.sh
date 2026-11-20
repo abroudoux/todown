@@ -36,7 +36,9 @@ sha256_of() {
 smoke() {
   local ff="$1" fp="$2" d
   d="$(mktemp -d)"
-  trap 'rm -rf "$d"' RETURN
+  # EXIT (et non RETURN) : le nettoyage a aussi lieu quand die interrompt le script.
+  SMOKE_DIR="$d"
+  trap 'rm -rf "$SMOKE_DIR"' EXIT
   local q=(-hide_banner -loglevel error -y)
   log "test de fumée : $ff"
 
@@ -164,6 +166,9 @@ CONFIGURE_ARGS=(
   --disable-doc
   --disable-debug
   --disable-network
+  # iconv : requis par -sub_charenc (internal/media Remux). libiconv système sur
+  # macOS, glibc sur Linux, libiconv MSYS2 (statique) sur Windows.
+  --enable-iconv
   --disable-ffplay
   --enable-ffmpeg
   --enable-ffprobe
@@ -190,7 +195,7 @@ CONFIGURE_ARGS=(
 )
 
 if [ "$GOOS" = "windows" ]; then
-  CONFIGURE_ARGS+=(--target-os=mingw32 --arch=x86_64)
+  CONFIGURE_ARGS+=(--target-os=mingw32 --arch=x86_64 --extra-libs=-liconv)
 fi
 case "$GOOS" in
   linux | windows) CONFIGURE_ARGS+=(--extra-ldflags=-static) ;;
