@@ -38,9 +38,10 @@ var (
 	// StartTimeout is how long Connect waits for a host it started.
 	StartTimeout = 10 * time.Second
 	// RequireVersion: when set (the desktop app sets its own version),
-	// Connect replaces a host of another version: it asks it to stop
+	// Connect replaces an older host (or a dev build): it asks it to stop
 	// (POST /shutdown, graceful: downloads go on in the new host) and starts
-	// its own. "dev" requires nothing, so dev builds never restart each other.
+	// its own. A newer host is kept. "dev" requires nothing, so dev builds
+	// never restart each other.
 	RequireVersion string
 	// StopTimeout is how long Connect waits for a host of another version
 	// to stop.
@@ -118,9 +119,28 @@ func Dial(ctx context.Context) (*Client, error) {
 // then exits at once. Connect therefore starts one again, every second,
 // while none answers and the lock is free (the lock makes extra starts
 // harmless).
+//
+// With RequireVersion, the host that answers after the start is checked
+// once more: an older todown may have taken the lock first (an old launchd
+// agent). It is asked to stop and the bundled host started again; if an
+// older host still answers, Connect fails rather than use it.
 func Connect(ctx context.Context) (*Client, error) {
+	c, err := connect(ctx)
+	if err != nil || !olderHost(c.version) {
+		return c, err
+	}
+	if err := c.stopHost(ctx); err != nil {
+		return nil, err
+	}
+	if c, err = connect(ctx); err != nil || !olderHost(c.version) {
+		return c, err
+	}
+	return nil, fmt.Errorf("le todown lancé est en version %s alors que l'app attend %s : réinstalle l'app", shownVersion(c.version), RequireVersion)
+}
+
+func connect(ctx context.Context) (*Client, error) {
 	if c, err := Dial(ctx); err == nil {
-		if !otherVersion(c.version) {
+		if !olderHost(c.version) {
 			return c, nil
 		}
 		if err := c.stopHost(ctx); err != nil {
@@ -159,18 +179,24 @@ func Connect(ctx context.Context) (*Client, error) {
 	return nil, fmt.Errorf("l'hôte todown n'a pas démarré en %s (journal: %s)", StartTimeout, jobs.LogPath())
 }
 
-// otherVersion reports whether a host of version v must be replaced.
-func otherVersion(v string) bool {
-	return RequireVersion != "" && !version.IsDev(RequireVersion) && v != RequireVersion
+// olderHost reports whether a host of version v must be replaced: it is
+// older than RequireVersion, or a dev build while the app is a release.
+// A newer host is kept.
+func olderHost(v string) bool {
+	return RequireVersion != "" && !version.IsDev(RequireVersion) && version.Compare(v, RequireVersion) < 0
+}
+
+func shownVersion(v string) string {
+	if v == "" {
+		return "ancienne"
+	}
+	return v
 }
 
 // stopHost asks the host (of another version) to stop and waits until it
 // no longer answers.
 func (c *Client) stopHost(ctx context.Context) error {
-	v := c.version
-	if v == "" {
-		v = "ancienne"
-	}
+	v := shownVersion(c.version)
 	refused := fmt.Errorf("une autre version de todown (%s) tourne déjà et ne s'arrête pas : quitte-la (ou attends la fin de ses téléchargements) puis réessaie", v)
 	sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	resp, err := c.try(sctx, "POST", "shutdown", nil)

@@ -423,3 +423,70 @@ func TestConnectReportsHostThatWillNotStop(t *testing.T) {
 		t.Fatalf("Connect = %v (lancement: %v)", err, started)
 	}
 }
+
+func TestConnectKeepsNewerHost(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+	t.Setenv("TODOWN_TEST_HOST_VERSION", "3.0.0")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pid := hostPID(t)
+
+	// An older app arrives: the newer host (a newer CLI) is kept.
+	requireVersion(t, "2.0.0")
+	c, err := Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Version() != "3.0.0" || hostPID(t) != pid {
+		t.Fatalf("hôte plus récent remplacé: version %q, pid %d (avant %d)", c.Version(), hostPID(t), pid)
+	}
+}
+
+func TestConnectReplacesDevHost(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+	t.Setenv("TODOWN_TEST_HOST_VERSION", "dev")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pid := hostPID(t)
+
+	t.Setenv("TODOWN_TEST_HOST_VERSION", "1.0.0")
+	requireVersion(t, "1.0.0")
+	c, err := Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Version() != "1.0.0" || hostPID(t) == pid {
+		t.Fatalf("hôte dev gardé: version %q", c.Version())
+	}
+}
+
+// The host started by Connect is checked too: an older todown that took
+// the lock first (an old launchd agent) is not used silently.
+func TestConnectRechecksVersionAfterStart(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+	t.Setenv("TODOWN_TEST_HOST_VERSION", "1.0.0") // every start gives an old host
+	requireVersion(t, "2.0.0")
+	starts := 0
+	oldStart := StartHost
+	StartHost = func() error { starts++; return Spawn() }
+	t.Cleanup(func() { StartHost = oldStart })
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+
+	_, err := Connect(ctx)
+	if err == nil || !strings.Contains(err.Error(), "1.0.0") || !strings.Contains(err.Error(), "2.0.0") {
+		t.Fatalf("Connect = %v", err)
+	}
+	if starts < 2 {
+		t.Fatalf("hôte lancé %d fois, attendu un second essai", starts)
+	}
+}
