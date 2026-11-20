@@ -555,3 +555,20 @@ func (c *Client) ClearOpenSubtitles(ctx context.Context) error {
 func (c *Client) SetEngine(ctx context.Context, engine string) error {
 	return c.do(ctx, "POST", "setup/engine", map[string]string{"engine": engine}, nil)
 }
+
+// Restart stops the host gracefully (POST /shutdown) and starts a new one,
+// which reads the settings again (a new download engine). The client then
+// talks to the new host.
+func (c *Client) Restart(ctx context.Context) error {
+	if err := c.stopHost(ctx); err != nil {
+		return errors.New("l'hôte todown ne s'arrête pas pour changer de moteur : réessaie dans un instant")
+	}
+	nc, err := Connect(ctx)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.info, c.base, c.version = nc.info, nc.base, nc.version
+	c.mu.Unlock()
+	return nil
+}

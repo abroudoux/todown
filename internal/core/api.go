@@ -60,18 +60,24 @@ type APIJobInfo struct {
 }
 
 type APIStatus struct {
-	Downloads      []APIDownload `json:"downloads"`
-	Down           int64         `json:"down"`
-	Up             int64         `json:"up"`
-	Transmission   bool          `json:"transmission"` // the torrent engine answers
-	Engine         string        `json:"engine"`       // the engine in use: embedded or transmission
-	Watcher        bool          `json:"watcher"`
-	Agent          bool          `json:"agent"`
-	OutDir         string        `json:"out_dir"`
-	SubtitlesReady bool          `json:"subtitles_ready"`
-	Paused         bool          `json:"paused"`         // every download paused by the user
-	CanPauseAll    bool          `json:"can_pause_all"`  // something is downloading
-	CanResumeAll   bool          `json:"can_resume_all"` // something unfinished is paused
+	Downloads    []APIDownload `json:"downloads"`
+	Down         int64         `json:"down"`
+	Up           int64         `json:"up"`
+	Transmission bool          `json:"transmission"` // the torrent engine answers
+	Engine       string        `json:"engine"`       // the engine in use: embedded or transmission
+	// EngineConfigured is the engine chosen in the settings; it differs
+	// from Engine until the host restarts.
+	EngineConfigured string `json:"engine_configured"`
+	// Busy: the host has work in progress (downloads, conversions,
+	// imports); set by the host (package server).
+	Busy           bool   `json:"busy"`
+	Watcher        bool   `json:"watcher"`
+	Agent          bool   `json:"agent"`
+	OutDir         string `json:"out_dir"`
+	SubtitlesReady bool   `json:"subtitles_ready"`
+	Paused         bool   `json:"paused"`         // every download paused by the user
+	CanPauseAll    bool   `json:"can_pause_all"`  // something is downloading
+	CanResumeAll   bool   `json:"can_resume_all"` // something unfinished is paused
 	// AllAction is the action of the global button: pause, resume, or ""
 	// when there is nothing to pause or resume.
 	AllAction string `json:"all_action"`

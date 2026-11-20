@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/abroudoux/todown/internal/config"
 	"github.com/abroudoux/todown/internal/engine"
 	"github.com/abroudoux/todown/internal/jobs"
 	"github.com/abroudoux/todown/internal/opensubtitles"
@@ -23,7 +24,7 @@ func (c *Core) Status() (APIStatus, error) {
 			list = append(list, j)
 		}
 	}
-	s := APIStatus{Downloads: []APIDownload{}, OutDir: c.filmsDir(), Paused: jobs.Paused(), Watcher: WatcherRunning(), Engine: c.engineName()}
+	s := APIStatus{Downloads: []APIDownload{}, OutDir: c.filmsDir(), Paused: jobs.Paused(), Watcher: WatcherRunning(), Engine: c.engineName(), EngineConfigured: config.Load().EngineName()}
 	s.SubtitlesReady = opensubtitles.HasAPIKey()
 
 	byHash := map[string]jobs.Job{}

@@ -514,3 +514,25 @@ func TestSettingsCalls(t *testing.T) {
 		t.Fatalf("réinstallation = %v", err)
 	}
 }
+
+// Restart stops the host gracefully and starts a new one (engine switch).
+func TestRestart(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c, err := Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := hostPID(t)
+	if err := c.Restart(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if hostPID(t) == pid {
+		t.Fatal("même hôte après Restart")
+	}
+	if err := c.Ping(ctx); err != nil {
+		t.Fatalf("client après Restart: %v", err)
+	}
+}

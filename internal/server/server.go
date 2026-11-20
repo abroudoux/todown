@@ -408,6 +408,9 @@ func (s *Server) routes(mux *http.ServeMux, workCtx context.Context) {
 	})
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		st, err := c.Status()
+		if err == nil {
+			st.Busy = s.imports.Load() > 0 || s.busy()
+		}
 		if err == nil && s.Agent != nil {
 			st.Agent = s.Agent()
 			st.SubtitlesReady = st.SubtitlesReady || st.Agent

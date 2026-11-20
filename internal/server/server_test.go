@@ -283,6 +283,10 @@ func TestRoutesAnswerLikeTheCLI(t *testing.T) {
 
 	want, _ := c.Status()
 	want.Agent, want.SubtitlesReady = true, true
+	want.Busy = true // a download in progress
+	if want.EngineConfigured != "embedded" {
+		t.Fatalf("engine_configured = %q", want.EngineConfigured)
+	}
 	if code, body := r.call(t, "GET", "status", nil); code != 200 || !bytes.Equal(body, encode(want)) {
 		t.Fatalf("status = %d %s\nattendu %s", code, body, encode(want))
 	}
@@ -501,5 +505,25 @@ func TestSettingsRoutes(t *testing.T) {
 	}
 	if _, body := r.call(t, "GET", "setup/state", nil); !strings.Contains(string(body), `"opensubtitles":"missing"`) {
 		t.Fatalf("compte encore là: %s", body)
+	}
+}
+
+// The app switches engines once the host is idle: /status says when.
+func TestStatusSaysWhenHostIsBusy(t *testing.T) {
+	isolate(t)
+	s := &Server{Core: newCore(t, enginetest.New())}
+	busy := true
+	s.busy = func() bool { return busy }
+	r := start(t, s)
+	if _, body := r.call(t, "GET", "status", nil); !strings.Contains(string(body), `"busy":true`) {
+		t.Fatalf("occupé: %s", body)
+	}
+	busy = false
+	if _, body := r.call(t, "GET", "status", nil); !strings.Contains(string(body), `"busy":false`) {
+		t.Fatalf("libre: %s", body)
+	}
+	r.call(t, "POST", "setup/engine", map[string]string{"engine": "transmission"})
+	if _, body := r.call(t, "GET", "status", nil); !strings.Contains(string(body), `"engine":"embedded"`) || !strings.Contains(string(body), `"engine_configured":"transmission"`) {
+		t.Fatalf("moteur choisi: %s", body)
 	}
 }
