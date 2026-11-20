@@ -33,6 +33,9 @@
 - Les textes de l'interface sont en français.
 - Les comportements actuels sont conservés :
   - meilleure qualité disponible par défaut (films et listes ; l'aperçu présélectionne la version `default` choisie par le Go) ;
+  - dossier de chaque film nommé `(Année) Titre - 1h57` (ou `- 45min`), la durée étant lue en local dans le fichier vidéo avec ffprobe, sans appel d'API ; le `.mkv` garde le nom `Titre (Année).mkv`. La détection des films déjà présents reconnaît l'ancien nommage (`Titre (Année)`) et le nouveau ;
+  - pas de limite au nombre de téléchargements simultanés (pas de file d'attente) ;
+  - suppression multiple : les téléchargements en cours sont arrêtés et leurs fichiers effacés, les films terminés vont dans la Corbeille du disque concerné, un film en cours de conversion est laissé tel quel et signalé ;
   - pas de seed ;
   - envoi plafonné à 20 Ko/s pendant le téléchargement ;
   - suppression des fichiers bruts et des `.srt` une fois le `.mkv` créé ;
@@ -237,6 +240,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
   ```
 - Consomme : `internal/transmission` (inchangé).
 
+- [ ] **Étape 0 :** à l'ouverture, l'adaptateur Transmission désactive la file d'attente du démon (`session-set` avec `download-queue-enabled: false`), pour que tous les films se téléchargent en même temps.
 - [ ] **Étape 1 :** reprendre les tests du faux serveur RPC de `transmission_test.go` sous le nom `TestTransmissionEngine…`. Ajouter/Get/Stop/Remove doivent correspondre aux appels RPC attendus.
 - [ ] **Étape 2 :** lancer les tests (FAIL), implémenter, relancer (PASS).
 - [ ] **Étape 3 :** commit.
@@ -272,7 +276,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 **Interfaces :**
 - Produit :
   - `core.New(cfg config.Config, eng engine.Engine) *Core` ;
-  - les méthodes `Resolve(link)`, `Add(link, hash)`, `ImportList(link, parent)`, `Status()`, `Missing()`, `PauseAll(bool)`, `Delete(hash, data)` et `Run(ctx)`. `Run` est la boucle de suivi : elle traite les films terminés et tourne tant que l'app est ouverte. Les types renvoyés sont ceux d'aujourd'hui (`apiStatus`, `apiResolved`…), déplacés tels quels.
+  - les méthodes `Resolve(link)`, `Add(link, hash)`, `ImportList(link, parent)`, `Status()`, `Missing()`, `RemoveMissing(ids ...string)`, `PauseAll(bool)`, `Delete(hashes ...string) DeleteResult` et `Run(ctx)`. `Delete` reprend `apiDeleteMany` et `moveToTrash` de `~/dev/perso/torrent-downloader/cmd/todown` (Corbeille par volume sur macOS ; corbeille freedesktop sous Linux ; corbeille Windows via `SHFileOperationW`), et `Run`/`finish` reprennent `filmFolder`, `media.Duration` et `filmIn` du même dépôt, avec leurs tests. `Run` est la boucle de suivi : elle traite les films terminés et tourne tant que l'app est ouverte. Les types renvoyés sont ceux d'aujourd'hui (`apiStatus`, `apiResolved`…), déplacés tels quels.
   - `setup.State() SetupState`, avec `SetupState{Tools []tools.Check; FilmsDir string; FilmsDirOK bool; OpenSubtitles string; Done bool}`. `OpenSubtitles` vaut `"configured"`, `"skipped"` ou `"missing"`.
   - `setup.InstallMissing(ctx, progress func(tool string, done, total int64)) error`.
   - `setup.SetFilmsDir(dir string) error`.
@@ -321,6 +325,7 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 - bouton +, avec aperçu de film (table des versions) ou de liste (emplacement modifiable) ;
 - liste des téléchargements avec progression, mise en pause, suppression ;
 - bouton global ⏸/↻ selon `all_action` ;
+- sélection multiple dans toutes les listes (Maj + clic, Maj + flèches, ⌘ + clic) et ⌫ pour supprimer la sélection après une seule confirmation ; dans « Non téléchargés », ⌫ retire les lignes ; le double-clic sur un film terminé le lance sans casser la sélection ;
 - bouton « Non téléchargés » ;
 - barre d'état ;
 - glisser-déposer d'un lien.
