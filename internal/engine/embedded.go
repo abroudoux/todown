@@ -33,7 +33,11 @@ const (
 	dbFile      = "torrents.db"
 )
 
-const unlimitedRate = rate.Inf
+// unlimitedRate stands for "no limit". It is finite on purpose: anacrolix
+// only rejects peer requests longer than the burst while the limit is
+// finite, and panics when serving such a request after the limit becomes
+// finite (ReserveN fails). Never using rate.Inf keeps that cap constant.
+const unlimitedRate = rate.Limit(1 << 40) // ~1 To/s
 
 var (
 	torrentsBucket   = []byte("torrents")
@@ -296,21 +300,29 @@ func (e *embeddedEngine) fail(en *entry, t *torrent.Torrent, err error) {
 	t.Drop()
 }
 
-// updateLimiterLocked applies the strictest upload limit among the torrents
-// being downloaded. anacrolix only rate-limits uploads client-wide, so a
-// per-torrent limit becomes a global one while that torrent is active.
+// updateLimiterLocked sets the client-wide upload limit to the sum of the
+// limits of the torrents being downloaded: anacrolix only rate-limits
+// uploads client-wide, and summing keeps the total what per-torrent limits
+// would allow (N downloads at 20 Ko/s upload up to N×20 Ko/s, as with
+// Transmission). If any active torrent has no limit (0), uploads are
+// unlimited. Finished torrents are dropped, so they never count.
 func (e *embeddedEngine) updateLimiterLocked() {
-	minKbps := 0
+	sumKbps := 0
 	for _, en := range e.entries {
-		if en.t != nil && en.UploadKbps > 0 && (minKbps == 0 || en.UploadKbps < minKbps) {
-			minKbps = en.UploadKbps
+		if en.t == nil {
+			continue
 		}
+		if en.UploadKbps <= 0 {
+			e.limiter.SetLimit(unlimitedRate)
+			return
+		}
+		sumKbps += en.UploadKbps
 	}
-	if minKbps == 0 {
+	if sumKbps == 0 {
 		e.limiter.SetLimit(unlimitedRate)
 		return
 	}
-	e.limiter.SetLimit(rate.Limit(minKbps * 1000))
+	e.limiter.SetLimit(rate.Limit(sumKbps * 1000))
 }
 
 func (e *embeddedEngine) sampleRates() {
@@ -362,12 +374,16 @@ func (e *embeddedEngine) add(r record) (string, error) {
 	}
 	r.Added = time.Now()
 	en := &entry{record: r}
+	// Saved first, so an active torrent is always one that survives a restart.
+	if err := e.saveLocked(en); err != nil {
+		return "", err
+	}
 	e.entries[r.Hash] = en
 	if err := e.activateLocked(en); err != nil {
 		delete(e.entries, r.Hash)
-		return "", err
-	}
-	if err := e.saveLocked(en); err != nil {
+		e.db.Update(func(tx *bbolt.Tx) error {
+			return tx.Bucket(torrentsBucket).Delete([]byte(r.Hash))
+		})
 		return "", err
 	}
 	return r.Hash, nil

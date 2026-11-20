@@ -12,6 +12,7 @@ import (
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
+	"golang.org/x/time/rate"
 )
 
 // localOnly keeps test clients on the loopback interface: no DHT, trackers,
@@ -329,5 +330,177 @@ func TestEmbeddedVerifiesExistingDataAndRemovesOnlyItsFiles(t *testing.T) {
 	list, _ := e.List()
 	if len(list) != 0 {
 		t.Fatalf("List après Remove = %+v", list)
+	}
+}
+
+func TestEmbeddedUploadLimitIsSumOfActiveTorrents(t *testing.T) {
+	e := openTestEngine(t, t.TempDir())
+	defer e.Close()
+	dl := t.TempDir()
+	magnet := func(c byte) string {
+		return "magnet:?xt=urn:btih:" + string(bytes.Repeat([]byte{c}, 40))
+	}
+	check := func(step string, want rate.Limit) {
+		t.Helper()
+		got := e.limiter.Limit()
+		if got == rate.Inf {
+			t.Fatalf("%s : le limiteur est infini", step)
+		}
+		if e.limiter.Burst() != uploadBurst {
+			t.Fatalf("%s : burst = %d, attendu %d", step, e.limiter.Burst(), uploadBurst)
+		}
+		if got != want {
+			t.Fatalf("%s : limite = %v, attendu %v", step, got, want)
+		}
+	}
+	check("au départ", unlimitedRate)
+
+	a, _ := e.AddMagnet(magnet('a'), dl)
+	b, _ := e.AddMagnet(magnet('b'), dl)
+	check("deux torrents sans limite", unlimitedRate)
+	e.SetUploadLimit(a, 20)
+	check("un limité, un illimité", unlimitedRate)
+	e.SetUploadLimit(b, 20)
+	check("deux torrents à 20 Ko/s", 40000)
+
+	c, _ := e.AddMagnet(magnet('c'), dl)
+	check("un troisième sans limite", unlimitedRate)
+	if err := e.Stop(c); err != nil {
+		t.Fatal(err)
+	}
+	check("troisième en pause", 40000)
+	e.Stop(a)
+	check("un seul actif", 20000)
+	e.Stop(b)
+	check("aucun actif", unlimitedRate)
+	e.Start(a, b)
+	check("deux repris", 40000)
+	e.Remove(a, false)
+	check("un supprimé", 20000)
+}
+
+func TestEmbeddedMultiFileTorrentRemovePrunesItsDirs(t *testing.T) {
+	src := t.TempDir()
+	pack := filepath.Join(src, "Pack")
+	files := map[string][]byte{
+		"a.mkv":          make([]byte, 300<<10),
+		"sub/deep/b.srt": make([]byte, 100<<10),
+		"sub/c.nfo":      make([]byte, 10<<10),
+	}
+	for rel, data := range files {
+		rand.Read(data)
+		p := filepath.Join(pack, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info := metainfo.Info{PieceLength: 64 << 10}
+	if err := info.BuildFromFilePath(pack); err != nil {
+		t.Fatal(err)
+	}
+	mi := metainfo.MetaInfo{}
+	mi.InfoBytes, _ = bencode.Marshal(info)
+	data, _ := bencode.Marshal(mi)
+
+	// The download dir already holds the data, plus an unrelated file and an
+	// unrelated file inside the torrent's own folder.
+	dl := t.TempDir()
+	if err := os.CopyFS(dl, os.DirFS(src)); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(dl, "autre.txt")
+	inPack := filepath.Join(dl, "Pack", "sub", "perso.txt")
+	for _, p := range []string{foreign, inPack} {
+		if err := os.WriteFile(p, []byte("à garder"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	e := openTestEngine(t, t.TempDir())
+	defer e.Close()
+	hash, err := e.AddMetainfo(data, dl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := waitState(t, e, hash, Done, 15*time.Second)
+	if tr.Path != filepath.Join(dl, "Pack") || tr.Name != "Pack" {
+		t.Fatalf("Path = %q, Name = %q", tr.Path, tr.Name)
+	}
+	if err := e.Remove(hash, true); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	for rel := range files {
+		if _, err := os.Stat(filepath.Join(dl, "Pack", filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Fatalf("%s non supprimé : %v", rel, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dl, "Pack", "sub", "deep")); !os.IsNotExist(err) {
+		t.Fatalf("dossier vide sub/deep non supprimé : %v", err)
+	}
+	// sub still holds perso.txt, so sub and Pack stay.
+	for _, p := range []string{foreign, inPack} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("fichier étranger touché : %v", err)
+		}
+	}
+
+	// Without the foreign file, the whole tree goes.
+	os.Remove(inPack)
+	deleteTorrentFiles(dl, &info)
+	if _, err := os.Stat(filepath.Join(dl, "Pack")); !os.IsNotExist(err) {
+		t.Fatalf("dossier Pack vide non supprimé : %v", err)
+	}
+	if _, err := os.Stat(dl); err != nil {
+		t.Fatalf("le dossier de téléchargement a été supprimé : %v", err)
+	}
+}
+
+func TestDeleteTorrentFilesNeverLeavesDir(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "dl")
+	if err := os.MkdirAll(filepath.Join(dir, "Film"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(base, "x")
+	outsideDir := filepath.Join(base, "y")
+	os.MkdirAll(outsideDir, 0o755)
+	inside := filepath.Join(dir, "Film", "ok.mkv")
+	for _, p := range []string{outside, inside} {
+		if err := os.WriteFile(p, []byte("data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info := &metainfo.Info{
+		Name: "Film",
+		Files: []metainfo.FileInfo{
+			{Path: []string{"..", "..", "x"}, Length: 4},
+			{Path: []string{"..", "..", "y"}, Length: 4},
+			{Path: []string{"ok.mkv"}, Length: 4},
+		},
+	}
+	if err := deleteTorrentFiles(dir, info); err != nil {
+		t.Fatalf("deleteTorrentFiles: %v", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("fichier hors du dossier supprimé : %v", err)
+	}
+	if _, err := os.Stat(outsideDir); err != nil {
+		t.Fatalf("dossier hors du dossier supprimé : %v", err)
+	}
+	if _, err := os.Stat(inside); !os.IsNotExist(err) {
+		t.Fatalf("fichier du torrent non supprimé : %v", err)
+	}
+	// A name that escapes dir is refused too.
+	os.WriteFile(outside, []byte("data"), 0o644)
+	deleteTorrentFiles(dir, &metainfo.Info{Name: "..", Files: []metainfo.FileInfo{{Path: []string{"x"}, Length: 4}}})
+	deleteTorrentFiles(dir, &metainfo.Info{Name: "../x", Length: 4})
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("nom de torrent hors du dossier : fichier supprimé : %v", err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("dossier de téléchargement supprimé : %v", err)
 	}
 }
