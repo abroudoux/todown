@@ -292,6 +292,28 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 - [ ] **Étape 3 :** vérifier la non-régression du CLI : `go test ./...`, puis `todown status` et `todown list` sur l'état réel. Attendu : même sortie qu'avant.
 - [ ] **Étape 4 :** commit.
 
+### Task 14: processus hôte et API locale (à exécuter juste après la tâche 9, avant la tâche 10)
+
+Le moteur intégré vit dans un processus. Pour que le CLI et l'app voient les mêmes téléchargements, un seul processus héberge `core.Core` et le moteur : `todown __serve`. Il remplace `__watch` et `todown watch`. Le CLI et l'app sont ses clients.
+
+**Fichiers :** créer `internal/server/server.go` (API HTTP JSON), `internal/client/client.go` et leurs tests ; modifier `cmd/todown` pour que `todown json …`, `status`, `list` et l'ajout passent par le client.
+
+**Interfaces :**
+- Produit :
+  - `server.Serve(ctx, c *core.Core) error` écoute sur `127.0.0.1:0` et écrit `paths.StateDir()/serve.json` (`{"port", "token", "pid"}`, mode 0600). Chaque requête doit porter l'en-tête `Authorization: Bearer <token>`. Les routes reprennent exactement les commandes `todown json …` actuelles (`resolve`, `add`, `status`, `pause-all`, `resume-all`, `delete-many`, `list-import`, `missing`, `missing-remove`, `films-dir`, `setup/*`) avec les mêmes JSON.
+  - `client.Connect(ctx) (*Client, error)` lit `serve.json`. Si personne ne répond, il lance `todown __serve` en arrière-plan (détaché, journal dans `todown.log`) et attend jusqu'à 10 s.
+  - L'hôte détient le verrou unique (celui de l'ancien suivi). Il s'arrête seul quand plus rien n'est en cours et qu'aucun client ne l'a appelé depuis 5 min. L'app envoie un `ping` toutes les 30 s tant qu'elle est ouverte.
+- Consomme : `core.*` (tâche 9).
+
+- [ ] **Étape 1 :** écrire les tests :
+  - `TestServeRequiresToken` (401 sans jeton) ;
+  - `TestClientStartsServerWhenAbsent`, avec un exécutable de test ;
+  - `TestOnlyOneServer` (un second `Serve` échoue proprement pendant que le premier tourne) ;
+  - `TestServerStopsWhenIdle`, avec un délai court injecté.
+- [ ] **Étape 2 :** lancer les tests (FAIL), implémenter, relancer (PASS).
+- [ ] **Étape 3 :** vérifier la non-régression du CLI sur un état temporaire : `todown <lien>`, puis `todown status` depuis un autre processus, qui doit voir la progression.
+- [ ] **Étape 4 :** commit.
+
 ### Task 10: app Wails, onboarding au premier lancement
 
 **Fichiers :** créer `desktop/main.go`, `desktop/services.go` et `desktop/frontend/{index.html,onboarding.ts,style.css}`.
@@ -394,7 +416,7 @@ Le CLI est aussi publié seul, sous forme de binaires autonomes compilés en cro
 
 - **Tâches 0 à 3 :** fondations portables. Le CLI tourne sous Windows et Linux, avec Transmission installé à la main.
 - **Tâches 4 à 6 :** plus besoin de brew ni de Python. Les outils s'installent tout seuls.
-- **Tâches 7 à 9 :** plus besoin de Transmission. Le cœur est prêt pour une interface.
+- **Tâches 7 à 9, puis 14 :** plus besoin de Transmission. Le cœur est prêt pour une interface, et un seul processus héberge le moteur pour le CLI et l'app.
 - **Tâches 10 à 12 :** app multiplateforme avec onboarding, à parité avec l'app Swift.
 - **Tâche 13 :** livrables installables.
 
