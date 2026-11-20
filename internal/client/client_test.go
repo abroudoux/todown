@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -247,5 +248,64 @@ func TestRequestReconnectsAfterHostStopped(t *testing.T) {
 	}
 	if c.Port() == portA {
 		t.Fatal("le client doit avoir rejoint le nouvel hôte")
+	}
+}
+
+func TestSpawnRunsHostExe(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+	old := HostExe
+	t.Cleanup(func() { HostExe = old })
+
+	HostExe = filepath.Join(t.TempDir(), "absent")
+	if err := Spawn(); err == nil {
+		t.Fatal("Spawn doit lancer HostExe, absent ici")
+	}
+
+	// The app gives the todown it ships (here, this test binary).
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	HostExe = exe
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBundledHost(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "todown-desktop")
+	name := "todown"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	t.Setenv("TODOWN_HOST_EXE", "")
+
+	if _, err := bundledHost(app); err == nil {
+		t.Fatal("pas de todown à côté de l'app: erreur attendue")
+	}
+	sibling := filepath.Join(dir, name)
+	if err := os.WriteFile(sibling, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := bundledHost(app); err != nil || got != sibling {
+		t.Fatalf("bundledHost = %q, %v; want %q", got, err, sibling)
+	}
+
+	// TODOWN_HOST_EXE takes precedence (wails3 dev, tests).
+	other := filepath.Join(t.TempDir(), "todown-dev")
+	if err := os.WriteFile(other, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TODOWN_HOST_EXE", other)
+	if got, err := bundledHost(app); err != nil || got != other {
+		t.Fatalf("bundledHost = %q, %v; want %q", got, err, other)
+	}
+	t.Setenv("TODOWN_HOST_EXE", filepath.Join(dir, "absent"))
+	if _, err := bundledHost(app); err == nil {
+		t.Fatal("TODOWN_HOST_EXE absent: erreur attendue")
 	}
 }

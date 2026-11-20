@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -350,5 +351,20 @@ func TestManifestCoversPlatforms(t *testing.T) {
 	}
 	if missing > 0 {
 		t.Skip("empreintes SHA-256 pas encore publiées : lance `go run ./scripts/update-manifest SHA256SUMS` après la release tools-ffmpeg-7.1")
+	}
+}
+
+func TestInstallOffline(t *testing.T) {
+	isolate(t)
+	// A closed port: the connection is refused, as without a network.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := "http://" + l.Addr().String() + "/ffmpeg.tar.xz"
+	l.Close()
+	err = Install(context.Background(), Tool{Name: "ffmpeg", URL: url, SHA256: "ab", Bin: "ffmpeg"}, nil)
+	if err == nil || !strings.Contains(err.Error(), OfflineMsg) {
+		t.Fatalf("erreur: %v", err)
 	}
 }

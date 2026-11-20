@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/abroudoux/todown/internal/config"
 	"github.com/abroudoux/todown/internal/opensubtitles"
+	"github.com/abroudoux/todown/internal/paths"
 	"github.com/abroudoux/todown/internal/secrets"
 	"github.com/abroudoux/todown/internal/tools"
 )
@@ -28,11 +30,14 @@ const (
 
 // SetupState is what the onboarding shows.
 type SetupState struct {
-	Tools         []tools.Check `json:"tools"`
-	FilmsDir      string        `json:"films_dir"`
-	FilmsDirOK    bool          `json:"films_dir_ok"`
-	OpenSubtitles string        `json:"opensubtitles"` // "configured", "skipped" or "missing"
-	Done          bool          `json:"done"`
+	Tools      []tools.Check `json:"tools"`
+	FilmsDir   string        `json:"films_dir"`
+	FilmsDirOK bool          `json:"films_dir_ok"`
+	// DefaultFilmsDir is the folder proposed by the onboarding: todown in
+	// the videos folder of the OS.
+	DefaultFilmsDir string `json:"default_films_dir"`
+	OpenSubtitles   string `json:"opensubtitles"` // "configured", "skipped" or "missing"
+	Done            bool   `json:"done"`
 }
 
 // Seams for tests.
@@ -46,12 +51,30 @@ var (
 func State() SetupState {
 	c := config.Load()
 	return SetupState{
-		Tools:         checkAll(),
-		FilmsDir:      config.FilmsDir(),
-		FilmsDirOK:    config.FilmsDirAvailable(),
-		OpenSubtitles: openSubtitlesState(c),
-		Done:          c.SetupDone,
+		Tools:           checkTools(),
+		FilmsDir:        config.FilmsDir(),
+		FilmsDirOK:      config.FilmsDirAvailable(),
+		DefaultFilmsDir: DefaultFilmsDir(),
+		OpenSubtitles:   openSubtitlesState(c),
+		Done:            c.SetupDone,
 	}
+}
+
+// DefaultFilmsDir is todown in the videos folder of the OS.
+func DefaultFilmsDir() string { return filepath.Join(paths.VideosDir(), "todown") }
+
+// checkTools is checkAll with Installable: the tool's archive is published
+// for this platform (its checksum is known).
+func checkTools() []tools.Check {
+	published := map[string]bool{}
+	for _, t := range manifest(runtime.GOOS, runtime.GOARCH) {
+		published[t.Name] = t.SHA256 != ""
+	}
+	out := checkAll()
+	for i := range out {
+		out[i].Installable = published[out[i].Name]
+	}
+	return out
 }
 
 func openSubtitlesState(c config.Config) string {

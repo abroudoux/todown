@@ -3,6 +3,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -97,5 +98,28 @@ func TestDerivedDirs(t *testing.T) {
 	t.Setenv("TODOWN_DOWNLOAD_DIR", "/dl")
 	if got := DownloadsDir(); got != "/dl" {
 		t.Fatalf("DownloadsDir override = %q", got)
+	}
+}
+
+func TestVideosDir(t *testing.T) {
+	home := isolate(t)
+	t.Setenv("XDG_VIDEOS_DIR", "")
+	want := map[string]string{
+		"darwin":  filepath.Join(home, "Movies"),
+		"windows": filepath.Join(home, "Videos"),
+		"linux":   filepath.Join(home, "Videos"),
+	}[runtime.GOOS]
+	if want == "" {
+		want = filepath.Join(home, "Videos")
+	}
+	if got := VideosDir(); got != want {
+		t.Fatalf("VideosDir() = %q, want %q", got, want)
+	}
+	if runtime.GOOS == "linux" {
+		x := filepath.Join(home, "Vidéos")
+		t.Setenv("XDG_VIDEOS_DIR", x)
+		if got := VideosDir(); got != x {
+			t.Fatalf("VideosDir() avec XDG_VIDEOS_DIR = %q, want %q", got, x)
+		}
 	}
 }

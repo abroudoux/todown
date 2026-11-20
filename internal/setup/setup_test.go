@@ -239,3 +239,35 @@ func TestInstallMissingInstallsOnlyMissing(t *testing.T) {
 		t.Fatal("plateforme sans outils: erreur attendue")
 	}
 }
+
+func TestSetupStateDefaultFilmsDir(t *testing.T) {
+	isolate(t)
+	t.Setenv("XDG_VIDEOS_DIR", "")
+	want := filepath.Join(paths.VideosDir(), "todown")
+	if got := State().DefaultFilmsDir; got != want {
+		t.Fatalf("DefaultFilmsDir = %q, want %q", got, want)
+	}
+}
+
+func TestSetupStateToolsInstallable(t *testing.T) {
+	isolate(t)
+	oldC, oldM := checkAll, manifest
+	t.Cleanup(func() { checkAll, manifest = oldC, oldM })
+	checkAll = func() []tools.Check {
+		return []tools.Check{{Name: "ffmpeg"}, {Name: "ffprobe"}}
+	}
+	// ffmpeg is published (checksum known), ffprobe not yet.
+	manifest = func(goos, goarch string) []tools.Tool {
+		return []tools.Tool{{Name: "ffmpeg", SHA256: "ab"}, {Name: "ffprobe"}}
+	}
+	s := State()
+	if !s.Tools[0].Installable || s.Tools[1].Installable {
+		t.Fatalf("Tools = %+v", s.Tools)
+	}
+	manifest = func(goos, goarch string) []tools.Tool { return nil }
+	for _, c := range State().Tools {
+		if c.Installable {
+			t.Fatalf("plateforme sans outils: %+v", c)
+		}
+	}
+}

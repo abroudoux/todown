@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -31,7 +32,13 @@ type Check struct {
 	Installed bool   `json:"installed"`
 	Path      string `json:"path,omitempty"`
 	Version   string `json:"version,omitempty"`
+	// Installable: todown can download it for this platform (set by
+	// package setup from the Manifest).
+	Installable bool `json:"installable"`
 }
+
+// OfflineMsg ends the error of a download that could not reach the server.
+const OfflineMsg = "pas de connexion internet"
 
 var names = []string{"ffmpeg", "ffprobe"}
 
@@ -176,6 +183,10 @@ func download(ctx context.Context, t Tool, dst string, progress func(done, total
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
+		var opErr *net.OpError
+		if ctx.Err() == nil && errors.As(err, &opErr) {
+			return fmt.Errorf("%s : %s (%w)", t.Name, OfflineMsg, err)
+		}
 		return fmt.Errorf("%s : téléchargement impossible : %w", t.Name, err)
 	}
 	defer resp.Body.Close()

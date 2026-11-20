@@ -54,6 +54,18 @@ func StateDir() string {
 	return filepath.Join(ConfigDir(), "state")
 }
 
+// VideosDir is the user's videos folder: ~/Movies on macOS, %USERPROFILE%\Videos
+// on Windows, $XDG_VIDEOS_DIR or ~/Videos elsewhere.
+func VideosDir() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(home(), "Movies")
+	case "windows":
+		return filepath.Join(home(), "Videos")
+	}
+	return xdg("XDG_VIDEOS_DIR", "Videos")
+}
+
 // ToolsDir holds the helper binaries todown downloads.
 func ToolsDir() string { return filepath.Join(DataDir(), "tools") }
 
