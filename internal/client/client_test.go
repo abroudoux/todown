@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/abroudoux/todown/internal/config"
 	"github.com/abroudoux/todown/internal/core"
 	"github.com/abroudoux/todown/internal/engine/enginetest"
+	"github.com/abroudoux/todown/internal/jobs"
 	"github.com/abroudoux/todown/internal/server"
 )
 
@@ -165,5 +168,84 @@ func TestClientErrorsCarryServerMessage(t *testing.T) {
 	raw, err := cl.Call(ctx, "POST", "delete-many", map[string]any{"hashes": []string{"dddd"}})
 	if err != nil || string(raw) != "{\"deleted\":1,\"errors\":[]}\n" {
 		t.Fatalf("delete-many = %s %v", raw, err)
+	}
+}
+
+// serveHere runs a host in this process; stop stops it and waits.
+func serveHere(t *testing.T) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	c := core.New(config.Config{FilmsDir: t.TempDir()}, enginetest.New())
+	c.Notify = func(string, string) {}
+	done := make(chan error, 1)
+	go func() { done <- (&server.Server{Core: c}).Serve(ctx) }()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if i, err := server.ReadInfo(); err == nil && i.PID == os.Getpid() {
+			break
+		}
+	}
+	var once sync.Once
+	stop = func() { once.Do(func() { cancel(); <-done }) }
+	t.Cleanup(stop)
+	return stop
+}
+
+// Un client qui arrive pendant qu'un hôte s'arrête (il ne répond plus mais
+// tient encore le verrou) relance l'hôte une fois le verrou libéré.
+func TestConnectWhileHostIsStopping(t *testing.T) {
+	isolate(t)
+	release, ok, err := jobs.TryLockWatcher() // the stopping host
+	if err != nil || !ok {
+		t.Fatal("verrou", err)
+	}
+	var starts atomic.Int32
+	old := StartHost
+	StartHost = func() error {
+		starts.Add(1)
+		// As todown __serve: exits at once while the lock is held.
+		rel, ok, err := jobs.TryLockWatcher()
+		if err != nil || !ok {
+			return nil
+		}
+		t.Cleanup(rel)
+		serveHere(t)
+		return nil
+	}
+	defer func() { StartHost = old }()
+	time.AfterFunc(1500*time.Millisecond, release) // the old host is gone
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	c, err := Connect(ctx)
+	if err != nil {
+		t.Fatalf("Connect: %v (lancements: %d)", err, starts.Load())
+	}
+	if err := c.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if starts.Load() < 2 {
+		t.Fatalf("lancements = %d, l'hôte doit être relancé après l'arrêt de l'ancien", starts.Load())
+	}
+}
+
+// Une requête vers un hôte arrêté entre-temps passe par un nouvel hôte.
+func TestRequestReconnectsAfterHostStopped(t *testing.T) {
+	isolate(t)
+	stopA := serveHere(t)
+	c, err := Dial(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	portA := c.Port()
+	stopA()
+	serveHere(t) // the next host (started by Connect in real life)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := c.Status(ctx); err != nil {
+		t.Fatalf("Status après redémarrage de l'hôte: %v", err)
+	}
+	if c.Port() == portA {
+		t.Fatal("le client doit avoir rejoint le nouvel hôte")
 	}
 }

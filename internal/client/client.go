@@ -14,7 +14,9 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/abroudoux/todown/internal/core"
@@ -33,10 +35,16 @@ var (
 	StartHost = Spawn
 	// StartTimeout is how long Connect waits for a host it started.
 	StartTimeout = 10 * time.Second
+	// restartEvery: Connect starts the host again that often while none
+	// answers and the lock is free.
+	restartEvery = time.Second
 )
 
-// Client is a connection to the host.
+// Client is a connection to the host. When the host it reached is gone
+// (stopped while idle, or restarted), a request reconnects once through
+// Connect, which starts a new host if needed.
 type Client struct {
+	mu   sync.Mutex // guards info and base
 	info server.Info
 	base string
 	http *http.Client
@@ -51,7 +59,11 @@ type Error struct {
 func (e *Error) Error() string { return e.Msg }
 
 // Port is the host's port.
-func (c *Client) Port() int { return c.info.Port }
+func (c *Client) Port() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.info.Port
+}
 
 // Dial connects to the running host, without starting one.
 func Dial(ctx context.Context) (*Client, error) {
@@ -62,7 +74,14 @@ func Dial(ctx context.Context) (*Client, error) {
 	c := &Client{info: info, base: "http://127.0.0.1:" + strconv.Itoa(info.Port) + "/", http: &http.Client{}}
 	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if err := c.Ping(pctx); err != nil {
+	resp, err := c.try(pctx, "GET", "ping", nil) // no reconnection: this is the check
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			err = hostError(resp.StatusCode, nil)
+		}
+	}
+	if err != nil {
 		return nil, ErrNotRunning // stale serve.json: dead host, or the port is someone else's
 	}
 	return c, nil
@@ -70,6 +89,12 @@ func Dial(ctx context.Context) (*Client, error) {
 
 // Connect connects to the host and starts it (todown __serve, detached)
 // when none answers, waiting up to StartTimeout for it.
+//
+// A host may be stopping (idle) when Connect arrives: it no longer answers
+// but still holds the single-instance lock for a moment, so a host started
+// then exits at once. Connect therefore starts one again, every second,
+// while none answers and the lock is free (the lock makes extra starts
+// harmless).
 func Connect(ctx context.Context) (*Client, error) {
 	if c, err := Dial(ctx); err == nil {
 		return c, nil
@@ -78,6 +103,7 @@ func Connect(ctx context.Context) (*Client, error) {
 		return nil, fmt.Errorf("lancement de l'hôte todown: %w", err)
 	}
 	deadline := time.Now().Add(StartTimeout)
+	lastStart := time.Now()
 	for {
 		if c, err := Dial(ctx); err == nil {
 			return c, nil
@@ -88,12 +114,19 @@ func Connect(ctx context.Context) (*Client, error) {
 		if time.Now().After(deadline) {
 			break
 		}
+		if time.Since(lastStart) >= restartEvery && !core.WatcherRunning() {
+			lastStart = time.Now()
+			if err := StartHost(); err != nil {
+				return nil, fmt.Errorf("lancement de l'hôte todown: %w", err)
+			}
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	if core.WatcherRunning() {
-		// The lock is held by a process that does not serve: a watcher of an
-		// older todown, which stops by itself once its downloads are over.
-		return nil, errors.New("un suivi d'une ancienne version de todown tourne encore et ne répond pas : attends la fin de ses téléchargements ou arrête-le (pid dans " + jobs.Dir() + "/watcher.pid)")
+		// The lock is held by a process that does not serve: a host taking
+		// long to stop, or the watcher of an older todown, which stops by
+		// itself once its downloads are over.
+		return nil, errors.New("un autre processus todown tient le verrou sans répondre (hôte en cours d'arrêt, ou suivi d'une ancienne version qui s'arrêtera à la fin de ses téléchargements) : réessaie dans un instant (pid dans " + filepath.Join(jobs.Dir(), "watcher.pid") + ")")
 	}
 	return nil, fmt.Errorf("l'hôte todown n'a pas démarré en %s (journal: %s)", StartTimeout, jobs.LogPath())
 }
@@ -142,21 +175,47 @@ func (c *Client) Call(ctx context.Context, method, route string, in any) ([]byte
 	return body, nil
 }
 
+// send sends a request. When the host does not answer (it stopped since,
+// e.g. idle), it reconnects once through Connect and sends it again: every
+// route can be replayed (adding the same film again replaces it, removing
+// one already gone succeeds).
 func (c *Client) send(ctx context.Context, method, route string, in any) (*http.Response, error) {
-	var body io.Reader
+	var body []byte
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
 			return nil, err
 		}
-		body = bytes.NewReader(b)
+		body = b
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.base+route, body)
+	resp, err := c.try(ctx, method, route, body)
+	if err == nil || ctx.Err() != nil {
+		return resp, err
+	}
+	nc, cerr := Connect(ctx)
+	if cerr != nil {
+		return nil, fmt.Errorf("hôte todown injoignable: %w", err)
+	}
+	c.mu.Lock()
+	c.info, c.base = nc.info, nc.base
+	c.mu.Unlock()
+	return c.try(ctx, method, route, body)
+}
+
+func (c *Client) try(ctx context.Context, method, route string, body []byte) (*http.Response, error) {
+	c.mu.Lock()
+	base, token := c.base, c.info.Token
+	c.mu.Unlock()
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+route, rd)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.info.Token)
-	if in != nil {
+	req.Header.Set("Authorization", "Bearer "+token)
+	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.http.Do(req)
