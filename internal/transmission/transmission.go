@@ -282,3 +282,18 @@ func (c *Client) call(req request, out any) error {
 	}
 	return fmt.Errorf("Transmission: échec de l'échange de session")
 }
+
+// DisableQueue turns off the daemon's download queue so that every torrent
+// downloads at once instead of waiting for a free slot.
+func (c *Client) DisableQueue() error {
+	var resp struct {
+		Result string `json:"result"`
+	}
+	if err := c.call(request{Method: "session-set", Arguments: map[string]any{"download-queue-enabled": false}}, &resp); err != nil {
+		return err
+	}
+	if resp.Result != "success" {
+		return fmt.Errorf("Transmission: %s", resp.Result)
+	}
+	return nil
+}
