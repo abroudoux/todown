@@ -23,6 +23,9 @@ type Config struct {
 	FilmsDir  string `json:"films_dir,omitempty"`  // default folder of the films; empty = ~/films
 	SetupDone bool   `json:"setup_done,omitempty"` // the first-launch onboarding was completed
 	Engine    string `json:"engine,omitempty"`     // EngineEmbedded (default when empty) or EngineTransmission
+
+	// OpenSubtitlesSkipped: the user chose « Passer » for the account.
+	OpenSubtitlesSkipped bool `json:"opensubtitles_skipped,omitempty"`
 }
 
 // EngineName is the download engine, "embedded" when unset.

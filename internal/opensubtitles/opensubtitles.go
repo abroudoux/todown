@@ -30,6 +30,12 @@ const (
 	userAgent   = "todown v0.1"
 )
 
+// BaseURL is the API root (a variable for tests).
+var BaseURL = defaultBase
+
+// ErrBadLogin means OpenSubtitles rejected the username or password.
+var ErrBadLogin = errors.New("identifiant (pas l'email) ou mot de passe incorrect")
+
 // ErrNoAPIKey is returned when OPENSUBTITLES_API_KEY is not set.
 var ErrNoAPIKey = errors.New("OPENSUBTITLES_API_KEY non défini")
 
@@ -65,7 +71,7 @@ func New(httpClient *http.Client) (*Client, error) {
 		APIKey:   os.Getenv("OPENSUBTITLES_API_KEY"),
 		Username: os.Getenv("OPENSUBTITLES_USERNAME"),
 		Password: os.Getenv("OPENSUBTITLES_PASSWORD"),
-		base:     defaultBase,
+		base:     BaseURL,
 	}
 	if c.Username == "" && c.Password == "" {
 		if u, p, err := secrets.OpenSubtitles(); err == nil {
@@ -81,6 +87,26 @@ func New(httpClient *http.Client) (*Client, error) {
 	return c, nil
 }
 
+// CheckLogin logs in with user and pass to check them (ErrBadLogin when
+// rejected), using the API key of New.
+func CheckLogin(httpClient *http.Client, user, pass string) error {
+	key := os.Getenv("OPENSUBTITLES_API_KEY")
+	if key == "" {
+		key = AppAPIKey
+	}
+	if key == "" {
+		return ErrNoAPIKey
+	}
+	c := &Client{HTTP: httpClient, APIKey: key, Username: user, Password: pass, base: BaseURL}
+	if err := c.login(); err != nil {
+		if errors.Is(err, ErrBadLogin) {
+			return ErrBadLogin
+		}
+		return err
+	}
+	return nil
+}
+
 // FromEnv builds a client from the OPENSUBTITLES_* environment variables.
 func FromEnv(httpClient *http.Client) (*Client, error) {
 	c := &Client{
@@ -88,7 +114,7 @@ func FromEnv(httpClient *http.Client) (*Client, error) {
 		APIKey:   os.Getenv("OPENSUBTITLES_API_KEY"),
 		Username: os.Getenv("OPENSUBTITLES_USERNAME"),
 		Password: os.Getenv("OPENSUBTITLES_PASSWORD"),
-		base:     defaultBase,
+		base:     BaseURL,
 	}
 	if c.APIKey == "" {
 		return nil, ErrNoAPIKey
@@ -298,6 +324,10 @@ func (c *Client) do(method, path string, in, out any) error {
 		msg := e.Message
 		if msg == "" && len(e.Errors) > 0 {
 			msg = strings.Join(e.Errors, ", ")
+		}
+		switch {
+		case resp.StatusCode == http.StatusUnauthorized && path == "/login":
+			return ErrBadLogin
 		}
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:

@@ -1,0 +1,167 @@
+// Package setup is the first-launch onboarding of the app: tools, films
+// folder, then the OpenSubtitles account (optional). Everything stays
+// changeable later in the settings.
+package setup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/abroudoux/todown/internal/config"
+	"github.com/abroudoux/todown/internal/opensubtitles"
+	"github.com/abroudoux/todown/internal/secrets"
+	"github.com/abroudoux/todown/internal/tools"
+)
+
+// OpenSubtitles account states.
+const (
+	OpenSubtitlesConfigured = "configured"
+	OpenSubtitlesSkipped    = "skipped"
+	OpenSubtitlesMissing    = "missing"
+)
+
+// SetupState is what the onboarding shows.
+type SetupState struct {
+	Tools         []tools.Check
+	FilmsDir      string
+	FilmsDirOK    bool
+	OpenSubtitles string // "configured", "skipped" or "missing"
+	Done          bool
+}
+
+// Seams for tests.
+var (
+	checkAll = tools.CheckAll
+	manifest = tools.Manifest
+	install  = tools.Install
+)
+
+// State reads the current state of the onboarding.
+func State() SetupState {
+	c := config.Load()
+	return SetupState{
+		Tools:         checkAll(),
+		FilmsDir:      config.FilmsDir(),
+		FilmsDirOK:    config.FilmsDirAvailable(),
+		OpenSubtitles: openSubtitlesState(c),
+		Done:          c.SetupDone,
+	}
+}
+
+func openSubtitlesState(c config.Config) string {
+	if os.Getenv("OPENSUBTITLES_USERNAME") != "" {
+		return OpenSubtitlesConfigured
+	}
+	if u, _, err := secrets.OpenSubtitles(); err == nil && u != "" {
+		return OpenSubtitlesConfigured
+	}
+	if c.OpenSubtitlesSkipped {
+		return OpenSubtitlesSkipped
+	}
+	return OpenSubtitlesMissing
+}
+
+// InstallMissing downloads the tools that are not installed, one after the
+// other; progress (may be nil) receives each tool's bytes.
+func InstallMissing(ctx context.Context, progress func(tool string, done, total int64)) error {
+	installed := map[string]bool{}
+	for _, c := range checkAll() {
+		installed[c.Name] = c.Installed
+	}
+	var missing []tools.Tool
+	for _, t := range manifest(runtime.GOOS, runtime.GOARCH) {
+		if !installed[t.Name] {
+			missing = append(missing, t)
+		}
+	}
+	if len(missing) == 0 {
+		for name, ok := range installed {
+			if !ok {
+				return fmt.Errorf("%s : pas de version téléchargeable pour cette plateforme, installe-le avec ton gestionnaire de paquets", name)
+			}
+		}
+		return nil
+	}
+	for _, t := range missing {
+		err := install(ctx, t, func(done, total int64) {
+			if progress != nil {
+				progress(t.Name, done, total)
+			}
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetFilmsDir chooses the films folder: it must be writable (created if
+// needed).
+func SetFilmsDir(dir string) error { return config.SetFilmsDir(dir) }
+
+// SetOpenSubtitles checks the account with OpenSubtitles (/login) and only
+// then stores it in the keyring (or the fallback file).
+func SetOpenSubtitles(user, pass string) error {
+	user, pass = strings.TrimSpace(user), strings.TrimSpace(pass)
+	if user == "" || pass == "" {
+		return errors.New("identifiant et mot de passe requis")
+	}
+	if err := opensubtitles.CheckLogin(&http.Client{Timeout: 30 * time.Second}, user, pass); err != nil {
+		return err
+	}
+	if err := secrets.SetOpenSubtitles(user, pass); err != nil {
+		return err
+	}
+	return setSkipped(false)
+}
+
+// SkipOpenSubtitles records « Passer »: subtitles can be set up later.
+func SkipOpenSubtitles() error { return setSkipped(true) }
+
+// ClearOpenSubtitles removes the stored account (settings « Supprimer le
+// compte »).
+func ClearOpenSubtitles() error {
+	err := secrets.ClearOpenSubtitles()
+	if err != nil && secrets.Backend() == "file" {
+		// No usable keyring: the account was in the file, now removed; the
+		// error is the keyring's own and nothing is left there.
+		if u, _, rerr := secrets.OpenSubtitles(); rerr == nil && u == "" {
+			err = nil
+		}
+	}
+	return err
+}
+
+func setSkipped(on bool) error {
+	c := config.Load()
+	if c.OpenSubtitlesSkipped == on {
+		return nil
+	}
+	c.OpenSubtitlesSkipped = on
+	return config.Save(c)
+}
+
+// Finish ends the onboarding. The tools must be installed and the films
+// folder usable; the OpenSubtitles account is optional.
+func Finish() error {
+	for _, t := range checkAll() {
+		if !t.Installed {
+			return fmt.Errorf("%s n'est pas installé", t.Name)
+		}
+	}
+	if !config.FilmsDirAvailable() {
+		return fmt.Errorf("dossier des films introuvable : %s", config.FilmsDir())
+	}
+	if _, err := config.ValidateFilmsDir(config.FilmsDir()); err != nil {
+		return fmt.Errorf("dossier des films inutilisable : %w", err)
+	}
+	c := config.Load()
+	c.SetupDone = true
+	return config.Save(c)
+}
