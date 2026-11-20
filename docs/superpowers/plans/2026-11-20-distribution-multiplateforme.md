@@ -26,6 +26,7 @@
 
 - La logique métier est dans le Go (`internal/…`). L'interface ne fait qu'afficher et appeler.
 - Les plateformes visées sont macOS 13+ (arm64 et amd64), Windows 10+ (amd64) et Linux (amd64 et arm64 ; distributions avec WebKitGTK 4.1).
+- L'utilisateur final n'a besoin ni de Go ni d'aucun outil de développement : il télécharge un livrable propre à son OS (installateur de l'app, ou binaire autonome du CLI) et l'exécute. Go ne sert qu'à construire, sur la machine du développeur ou dans la CI.
 - Aucun droit administrateur n'est demandé, ni à l'installation ni à l'exécution. Les outils sont installés dans le dossier de données de l'app, jamais dans le système.
 - Aucun secret n'est stocké en clair : le compte OpenSubtitles va dans le trousseau de l'OS (Keychain, Windows Credential Manager, Secret Service).
 - Au premier lancement, les étapes sont, dans l'ordre : **Outils → Dossier des films → Compte OpenSubtitles**. Le compte OpenSubtitles a un bouton « Passer ». Tout est reconfigurable dans les Réglages.
@@ -364,9 +365,11 @@ Le workflow tourne sur une matrice : `macos-14` (arm64), `macos-13` (amd64), `wi
 | Windows | `todown-setup.exe` (NSIS) | Installe WebView2 si absent. Signature Authenticode si `WINDOWS_CERT_PFX` est fourni ; sinon release marquée « non signée » |
 | Linux | `todown.AppImage` et `todown.deb` | Le `.deb` déclare `libwebkit2gtk-4.1-0` |
 
+Le CLI est aussi publié seul, sous forme de binaires autonomes compilés en croisé avec `CGO_ENABLED=0` (`todown_<version>_<os>_<arch>.tar.gz`, et `.zip` pour Windows), pour darwin/arm64, darwin/amd64, windows/amd64, linux/amd64 et linux/arm64, avec un fichier `SHA256SUMS`. goreleaser est déjà installé sur la machine du développeur ; la configuration est dans `.goreleaser.yaml`.
+
 `OPENSUBTITLES_APP_KEY` est injecté par ldflags depuis un secret CI. Une release se déclenche par un tag `v*`.
 
-- [ ] **Étape 1 :** pousser le tag `v0.1.0-rc1`. Attendu : 4 livrables dans la release.
+- [ ] **Étape 1 :** pousser le tag `v0.1.0-rc1`. Attendu : 4 livrables de l'app, plus les 5 archives du CLI et `SHA256SUMS`, dans la release. En local, `goreleaser build --snapshot --clean` doit produire les 5 binaires du CLI, et `file` doit confirmer l'OS et l'architecture de chacun.
 - [ ] **Étape 2 :** test sur machine vierge (VM macOS, VM Windows 11, Ubuntu 24.04 live). Installer, faire l'onboarding complet sans terminal, télécharger un film du domaine public avec sous-titres. Attendu : un `.mkv` avec les pistes FR et EN dans le dossier choisi.
 - [ ] **Étape 3 :** rédiger `docs/installation.md` pour quelqu'un qui n'est pas dev : télécharger, ouvrir, avertissement Windows « éditeur inconnu » si non signé, compte OpenSubtitles.
 - [ ] **Étape 4 :** commit et tag `v0.1.0`.
