@@ -138,6 +138,49 @@ func TestSyncFindsOffset(t *testing.T) {
 	checkAligned(t, readCues(t, out), dialogue, 100*time.Millisecond)
 }
 
+func TestSyncFindsOffsetEarly(t *testing.T) {
+	ffmpeg := needFFmpeg(t)
+	wav := beepWAV(t, ffmpeg, dialogue)
+	// Subtitles 3 s early: the first cue (1.0–2.2 s) falls before 0 and is
+	// clamped to 00:00:00,000, so it cannot be recovered and is not checked.
+	in := writeFile(t, "in.srt", srtOf(dialogue, func(s float64) float64 { return max(s-3, 0) }))
+	out := filepath.Join(t.TempDir(), "out.srt")
+
+	res, err := Sync(context.Background(), ffmpeg, wav, in, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("résultat: %+v", res)
+	if d := (res.Offset - 3*time.Second).Abs(); d > 100*time.Millisecond {
+		t.Errorf("Offset = %v, attendu +3s ±0,1s", res.Offset)
+	}
+	checkAligned(t, readCues(t, out)[1:], dialogue[1:], 100*time.Millisecond)
+}
+
+func TestSyncIgnoresAbsurdCues(t *testing.T) {
+	ffmpeg := needFFmpeg(t)
+	wav := beepWAV(t, ffmpeg, dialogue)
+	content := srtOf(dialogue, func(s float64) float64 { return s + 3 }) +
+		"99\n00:00:00,000 --> 05:00:00,000\nréplique de 5 h\n\n" +
+		"100\n00:00:40,000 --> 00:00:30,000\nfin avant le début\n\n"
+	in := writeFile(t, "in.srt", content)
+	out := filepath.Join(t.TempDir(), "out.srt")
+
+	res, err := Sync(context.Background(), ffmpeg, wav, in, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("résultat: %+v", res)
+	if d := (res.Offset + 3*time.Second).Abs(); d > 100*time.Millisecond {
+		t.Errorf("Offset = %v, attendu -3s ±0,1s", res.Offset)
+	}
+	got := readCues(t, out)
+	if len(got) != len(dialogue)+2 {
+		t.Fatalf("%d répliques, attendu %d (les absurdes sont gardées dans la sortie)", len(got), len(dialogue)+2)
+	}
+	checkAligned(t, got[:len(dialogue)], dialogue, 100*time.Millisecond)
+}
+
 func TestSyncFindsFramerate(t *testing.T) {
 	ffmpeg := needFFmpeg(t)
 	wav := beepWAV(t, ffmpeg, dialogue)

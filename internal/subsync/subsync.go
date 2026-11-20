@@ -31,10 +31,18 @@ import (
 // Result describes the correction applied to every timing: t' = t*Ratio + Offset.
 // Score is the normalized correlation of the chosen alignment; 0 means no
 // reliable alignment was found and the subtitles were copied as is.
+//
+// Prominence and PeakRatio measure how clearly the best alignment stands out
+// (they are filled even when the subtitles are kept): Prominence is the
+// robust z-score of the best correlation among all searched shifts (median
+// and MAD), PeakRatio the best correlation over the best one found more than
+// 1 s away from it.
 type Result struct {
-	Offset time.Duration
-	Ratio  float64
-	Score  float64
+	Offset     time.Duration
+	Ratio      float64
+	Score      float64
+	Prominence float64
+	PeakRatio  float64
 }
 
 const (
@@ -43,7 +51,15 @@ const (
 	window     = sampleRate / 100 // samples per 10 ms
 	maxShift   = int(10 * time.Minute / step)
 	percentile = 0.60
-	minGain    = 0.5
+	peakGuard  = int(time.Second / step) // second peak searched outside ±1 s
+	maxCue     = 30 * time.Second        // longer cues are ignored for the alignment
+
+	// Confidence thresholds, calibrated on two real films (see live_test.go):
+	// below either one, the subtitles are kept as is. Measured: correct
+	// subtitles prominence 4.50–8.55, peak ratio 1.70–2.03; subtitles of
+	// another film prominence 1.83–3.23, peak ratio 1.04–1.11.
+	minProminence = 3.8
+	minPeakRatio  = 1.35
 )
 
 // ratios are the framerate conversions tried: identity, PAL/NTSC film and PAL/24.
@@ -68,7 +84,8 @@ func Sync(ctx context.Context, ffmpeg, video, srtIn, srtOut string) (Result, err
 
 	res, ok := align(voice(energy), cues)
 	if !ok {
-		return Result{Ratio: 1}, os.WriteFile(srtOut, keepAsIs(raw), 0o644)
+		kept := Result{Ratio: 1, Prominence: res.Prominence, PeakRatio: res.PeakRatio}
+		return kept, os.WriteFile(srtOut, keepAsIs(raw), 0o644)
 	}
 	return res, os.WriteFile(srtOut, renderSRT(cues, res.Ratio, res.Offset), 0o644)
 }
@@ -105,6 +122,7 @@ func audioEnergy(ctx context.Context, ffmpeg, video string) ([]float64, error) {
 			break
 		}
 		if err != nil {
+			cmd.Process.Kill() // ffmpeg would otherwise block on a full pipe
 			cmd.Wait()
 			return nil, err
 		}
@@ -138,14 +156,15 @@ func voice(energy []float64) []float64 {
 
 // align finds the ratio and offset that best match the subtitles to the voice
 // sequence v. ok is false when there is no usable signal or when the best
-// score is below minGain times the score without any correction.
+// peak does not stand out clearly (Prominence or PeakRatio too low); res
+// still carries those measures when they could be computed.
 func align(v []float64, cues []cue) (res Result, ok bool) {
 	n := len(v)
-	var mean, ones float64
+	var mean float64
 	for _, x := range v {
 		mean += x
 	}
-	ones = mean
+	ones := mean
 	mean /= float64(n)
 	if ones == 0 || ones == float64(n) {
 		return Result{}, false
@@ -158,9 +177,18 @@ func align(v []float64, cues []cue) (res Result, ok bool) {
 	}
 	vnorm = math.Sqrt(vnorm)
 
+	// Absurd cues (negative or zero length, longer than maxCue) would only
+	// drag the correlation: they are left out of the indicator.
+	var valid []cue
 	var last time.Duration
 	for _, c := range cues {
-		last = max(last, c.end)
+		if c.end > c.start && c.end-c.start <= maxCue {
+			valid = append(valid, c)
+			last = max(last, c.end)
+		}
+	}
+	if len(valid) == 0 {
+		return Result{}, false
 	}
 	// Cues past the audio plus the maximum shift can never match: a bogus
 	// timing (e.g. 99:00:00) must not blow up the FFT size.
@@ -176,11 +204,14 @@ func align(v []float64, cues []cue) (res Result, ok bool) {
 
 	S := make([]complex128, len(V))
 	corr := make([]float64, size)
-	best, base := math.Inf(-1), 0.0
+	lo, hi := max(-maxShift, -slen), min(maxShift, n)
+	scores := make([]float64, hi-lo+1)         // normalized correlation per lag, current ratio
+	bestScores := make([]float64, len(scores)) // same, for the winning ratio
+	best, bestIdx := math.Inf(-1), -1
 	for _, r := range ratios {
 		clear(padded)
 		var k float64
-		for _, c := range cues {
+		for _, c := range valid {
 			from := int(math.Round(float64(c.start) * r / float64(step)))
 			to := int(math.Round(float64(c.end) * r / float64(step)))
 			for i := max(from, 0); i < to && i < slen; i++ {
@@ -190,8 +221,8 @@ func align(v []float64, cues []cue) (res Result, ok bool) {
 				}
 			}
 		}
-		if k == 0 {
-			return Result{}, false
+		if k == 0 || k >= float64(n) {
+			continue
 		}
 		// Pearson-like normalization, so ratios with more or fewer
 		// subtitle windows compare fairly.
@@ -206,22 +237,61 @@ func align(v []float64, cues []cue) (res Result, ok bool) {
 		fft.Sequence(corr, S)
 
 		// corr[L] = Σ vc[i+L]·s[i]: shifting the subtitles by L windows.
-		lo, hi := max(-maxShift, -slen), min(maxShift, n)
-		for lag := lo; lag <= hi; lag++ {
-			score := corr[(lag+size)%size] / norm
-			if score > best {
-				best = score
-				res = Result{Offset: time.Duration(lag) * step, Ratio: r, Score: score}
+		improved := false
+		for i := range scores {
+			lag := lo + i
+			scores[i] = corr[(lag+size)%size] / norm
+			if scores[i] > best {
+				best, bestIdx, improved = scores[i], i, true
+				res = Result{Offset: time.Duration(lag) * step, Ratio: r, Score: scores[i]}
 			}
 		}
-		if r == 1 {
-			base = corr[0] / norm
+		if improved {
+			scores, bestScores = bestScores, scores
 		}
 	}
-	if !(best > 0) || best < minGain*base {
+	if bestIdx < 0 || !(best > 0) {
 		return Result{}, false
 	}
+	res.Prominence = prominence(bestScores, best)
+	res.PeakRatio = peakRatio(bestScores, bestIdx)
+	if res.Prominence < minProminence || res.PeakRatio < minPeakRatio {
+		return res, false
+	}
 	return res, true
+}
+
+// prominence is the robust z-score of best among scores: (best − median) / (1.4826·MAD).
+func prominence(scores []float64, best float64) float64 {
+	sorted := slices.Clone(scores)
+	slices.Sort(sorted)
+	med := sorted[len(sorted)/2]
+	for i, x := range sorted {
+		sorted[i] = math.Abs(x - med)
+	}
+	slices.Sort(sorted)
+	mad := 1.4826 * sorted[len(sorted)/2]
+	if mad == 0 {
+		if best > med {
+			return math.Inf(1)
+		}
+		return 0
+	}
+	return (best - med) / mad
+}
+
+// peakRatio is scores[at] over the highest score more than peakGuard lags away.
+func peakRatio(scores []float64, at int) float64 {
+	second := math.Inf(-1)
+	for i, x := range scores {
+		if (i < at-peakGuard || i > at+peakGuard) && x > second {
+			second = x
+		}
+	}
+	if !(second > 0) {
+		return math.Inf(1)
+	}
+	return scores[at] / second
 }
 
 // cue is one subtitle: its timings, what follows the timings on the same line
