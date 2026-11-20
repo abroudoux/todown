@@ -1,0 +1,353 @@
+package core
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/abroudoux/todown/internal/config"
+	"github.com/abroudoux/todown/internal/engine"
+	"github.com/abroudoux/todown/internal/jobs"
+	"github.com/abroudoux/todown/internal/letterboxd"
+	"github.com/abroudoux/todown/internal/lists"
+	"github.com/abroudoux/todown/internal/paths"
+	"github.com/abroudoux/todown/internal/yts"
+)
+
+// Letterboxd lists: a list link downloads all its films at once into
+// <parent>/<list name>/. Films already there are skipped, the ones that
+// cannot be downloaded are kept aside (Missing). Importing the same list
+// again retries them.
+
+// listDir is the folder of a list's films: <parent>/<list name>.
+func listDir(parent, name string) string { return filepath.Join(parent, sanitize(name)) }
+
+// listParent is where a list goes: the given folder, else where it was last
+// imported, else the films folder.
+func (c *Core) listParent(u, parent string) (string, error) {
+	if parent != "" {
+		return config.ResolveDir(parent)
+	}
+	if s, err := lists.Load(); err == nil && s.Parents[u] != "" {
+		return s.Parents[u], nil
+	}
+	return c.filmsDir(), nil
+}
+
+// candidate is a list film found on YTS, ready to be downloaded.
+type candidate struct {
+	item  letterboxd.ListItem
+	film  letterboxd.Film
+	movie *yts.Movie
+	t     *yts.Torrent
+	name  string
+}
+
+// found is what was found for one list film.
+type found struct {
+	item    letterboxd.ListItem
+	name    string
+	present bool       // already downloaded or being downloaded
+	reason  string     // why it cannot be downloaded
+	cand    *candidate // ready to download
+}
+
+// lookupWorkers is how many films are looked up at once on Letterboxd and
+// YTS: fast enough, without hammering the sites.
+const lookupWorkers = 4
+
+// lookupAll looks the films up concurrently and returns the results in the
+// order of the list.
+func (c *Core) lookupAll(api *yts.Client, items []letterboxd.ListItem, dir string) []found {
+	out := make([]found, len(items))
+	sem := make(chan struct{}, lookupWorkers)
+	var wg sync.WaitGroup
+	for i, it := range items {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			out[i] = c.lookupFilm(api, it, dir)
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+func (c *Core) lookupFilm(api *yts.Client, it letterboxd.ListItem, dir string) found {
+	l := found{item: it, name: it.Name}
+	film, err := letterboxd.Fetch(c.HTTP, it.URL())
+	if err != nil {
+		l.reason = "page Letterboxd illisible: " + firstLine(err)
+		return l
+	}
+	l.name = film.String()
+	if alreadyHave(film.IMDbID, film.String(), dir, c.filmsDir()) {
+		l.present = true
+		return l
+	}
+	movie, err := api.Find(film.Title, film.Year, film.IMDbID)
+	if errors.Is(err, yts.ErrNotFound) {
+		l.reason = "pas sur YTS"
+		return l
+	}
+	if err != nil {
+		l.reason = firstLine(err)
+		return l
+	}
+	cand := candidate{item: it, film: film, movie: movie, name: filmLabel(movie.Title, movie.Year)}
+	imdb := movie.IMDbCode
+	if imdb == "" {
+		imdb = film.IMDbID
+	}
+	l.name = cand.name
+	if alreadyHave(imdb, cand.name, dir, c.filmsDir()) {
+		l.present = true
+		return l
+	}
+	if cand.t, err = yts.Pick(movie.Torrents, "best"); err != nil {
+		l.reason = "aucun torrent sur YTS"
+		return l
+	}
+	l.cand = &cand
+	return l
+}
+
+// ImportList downloads every film of a list that is not there yet into
+// <parent>/<list name> (parent "" = where the list was last imported, else
+// the films folder). Films that cannot be downloaded are recorded as
+// missing; the report is saved for the app and notified.
+func (c *Core) ImportList(link, parent string) (lists.Report, error) {
+	u, err := letterboxd.NormalizeListURL(link)
+	if err != nil {
+		return lists.Report{}, err
+	}
+	if parent, err = c.listParent(u, parent); err != nil {
+		return lists.Report{}, err
+	}
+	release, err := lists.LockImport()
+	if err != nil {
+		return lists.Report{}, err
+	}
+	defer release()
+
+	lb, err := letterboxd.FetchList(c.HTTP, u)
+	if err == nil && len(lb.Items) == 0 {
+		err = errors.New("liste vide ou privée (seules les listes publiques sont lisibles)")
+	}
+	r := lists.Report{List: lb.Name, Dir: listDir(parent, lb.Name), When: time.Now()}
+	if err != nil {
+		r.List, r.Error = u, err.Error()
+		saveReport(r, u, nil)
+		return r, err
+	}
+	_ = lists.Update(func(s *lists.Store) error {
+		s.Importing = lb.Name
+		if s.Parents == nil {
+			s.Parents = map[string]string{}
+		}
+		s.Parents[u] = parent
+		return nil
+	})
+	if err := os.MkdirAll(r.Dir, 0o755); err != nil {
+		return r, err
+	}
+	c.logf("→ %s: %d films → %s", lb.Name, len(lb.Items), r.Dir)
+
+	// 1. Look every film up first (in parallel), so the disk check sees the
+	// whole list.
+	api := yts.New(c.HTTP)
+	var todo []candidate
+	var missing []lists.Missing
+	miss := func(it letterboxd.ListItem, name, reason string) {
+		missing = append(missing, lists.Missing{Slug: it.Slug, Name: name, List: lb.Name, URL: u, Reason: reason, When: time.Now()})
+		c.logf("  · %s: %s", name, reason)
+	}
+	for _, res := range c.lookupAll(api, lb.Items, r.Dir) {
+		switch {
+		case res.present:
+			r.Present++
+			c.logf("  = %s déjà là", res.name)
+		case res.reason != "":
+			miss(res.item, res.name, res.reason)
+		default:
+			todo = append(todo, *res.cand)
+		}
+	}
+
+	// 2. Start the downloads that fit on the destination disk (the raw files
+	// and the mkv both go there): all of them at once, plus one mkv being
+	// written at a time, while keeping minFree free.
+	free := paths.FreeBytes(r.Dir)
+	left, mkv := c.committedOn(r.Dir)
+	for _, cand := range todo {
+		need := left + cand.t.SizeBytes + max(mkv, cand.t.SizeBytes)
+		if free >= 0 && free-need < c.minFree {
+			miss(cand.item, cand.name, fmt.Sprintf("pas assez de place sur le disque de destination (%d Go libres)", free>>30))
+			continue
+		}
+		if _, err := c.Start(api, &cand.film, cand.movie, cand.t, r.Dir); err != nil {
+			miss(cand.item, cand.name, firstLine(err))
+			continue
+		}
+		left += cand.t.SizeBytes
+		mkv = max(mkv, cand.t.SizeBytes)
+		r.Started++
+		c.logf("  ▶ %s · %s", cand.name, cand.t.Quality)
+	}
+	r.Missing = len(missing)
+
+	saveReport(r, u, missing)
+	c.Notify("todown: "+lb.Name, fmt.Sprintf("%d film(s) lancé(s), %d déjà là, %d introuvable(s)", r.Started, r.Present, r.Missing))
+	return r, nil
+}
+
+// saveReport records the outcome of an import of the list u and replaces
+// its missing films with the new ones.
+func saveReport(r lists.Report, u string, missing []lists.Missing) {
+	_ = lists.Update(func(s *lists.Store) error {
+		kept := s.Missing[:0]
+		for _, m := range s.Missing {
+			if m.URL != u {
+				kept = append(kept, m)
+			}
+		}
+		s.Missing = append(kept, missing...)
+		s.Importing, s.Last = "", &r
+		return nil
+	})
+}
+
+// Missing is the running import, the last one, and the list films that
+// could not be downloaded.
+func (c *Core) Missing() (APIMissingReport, error) {
+	s, err := lists.Load()
+	if err != nil {
+		return APIMissingReport{}, err
+	}
+	return APIMissingReport{Importing: s.Importing, Last: s.Last, Missing: s.Missing}, nil
+}
+
+// RemoveMissing forgets films not downloaded; an id is the list link + "/"
+// + the film's slug.
+func (c *Core) RemoveMissing(ids ...string) error {
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	return lists.Update(func(s *lists.Store) error {
+		kept := s.Missing[:0]
+		for _, m := range s.Missing {
+			if !want[m.URL+"/"+m.Slug] {
+				kept = append(kept, m)
+			}
+		}
+		s.Missing = kept
+		return nil
+	})
+}
+
+// ClearMissing forgets every film not downloaded.
+func (c *Core) ClearMissing() error {
+	return lists.Update(func(s *lists.Store) error { s.Missing = nil; return nil })
+}
+
+// alreadyHave reports whether the film is being downloaded by todown or its
+// mkv exists in one of dirs.
+func alreadyHave(imdb, name string, dirs ...string) bool {
+	for _, d := range dirs {
+		if filmIn(d, name) {
+			return true
+		}
+	}
+	list, _ := jobs.List()
+	for _, j := range list {
+		if (imdb == "" || !strings.EqualFold(j.IMDbID, imdb)) && j.Name() != name {
+			continue
+		}
+		if j.State == jobs.Pending || j.State == jobs.Running {
+			return true
+		}
+		if _, err := os.Stat(j.Output); j.State == jobs.Done && err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// filmIn reports whether dir holds the film "Title (Year)" in any of the
+// layouts todown has used: "(Year) Title - 1h57.mkv" directly in dir (current),
+// "(Year) Title - 1h57/Title (Year).mkv", or "Title (Year)/Title (Year).mkv".
+func filmIn(dir, name string) bool {
+	mkv := sanitize(name) + ".mkv"
+	if _, err := os.Stat(filepath.Join(dir, sanitize(name), mkv)); err == nil {
+		return true
+	}
+	m := titleYearRe.FindStringSubmatch(name)
+	if m == nil {
+		return false
+	}
+	prefix := sanitize(fmt.Sprintf("(%s) %s", m[2], strings.TrimSpace(m[1])))
+	// rest of the name after the prefix: nothing, or " - <length>"
+	matches := func(n string) bool {
+		rest, ok := strings.CutPrefix(n, prefix)
+		return ok && (rest == "" || strings.HasPrefix(rest, " - "))
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		n := e.Name()
+		switch {
+		case !e.IsDir() && strings.HasSuffix(n, ".mkv") && matches(strings.TrimSuffix(n, ".mkv")):
+			return true
+		case e.IsDir() && matches(n):
+			if _, err := os.Stat(filepath.Join(dir, n, mkv)); err == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// committedOn is the space that the films todown is still processing will
+// take on the disk of dir: what is left to download there, and the biggest
+// mkv to be written there (mkvs are made one at a time, and the raw files are
+// removed after each). A film the engine does not know (yet), or every film
+// when this Core is not the host, counts as not downloaded at all.
+func (c *Core) committedOn(dir string) (left, mkv int64) {
+	list, err := jobs.List()
+	if err != nil {
+		return 0, 0
+	}
+	known := map[string]engine.Torrent{}
+	if c.eng != nil {
+		if torrents, err := c.eng.List(); err == nil {
+			for _, t := range torrents {
+				known[strings.ToLower(t.Hash)] = t
+			}
+		}
+	}
+	for _, j := range list {
+		if j.State != jobs.Pending && j.State != jobs.Running {
+			continue
+		}
+		todo, size := j.Size, j.Size
+		dl := j.DownloadDir
+		if t, ok := known[strings.ToLower(j.Hash)]; ok {
+			todo, size = t.Left, t.Size
+			if dl == "" {
+				dl = filepath.Dir(t.Path)
+			}
+		}
+		if dl != "" && paths.SameDisk(dl, dir) {
+			left += todo
+		}
+		if paths.SameDisk(j.OutDir, dir) {
+			mkv = max(mkv, size)
+		}
+	}
+	return left, mkv
+}

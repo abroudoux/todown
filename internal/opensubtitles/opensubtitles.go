@@ -52,6 +52,10 @@ type Client struct {
 // It is empty in the repository.
 var AppAPIKey string
 
+// HasAPIKey reports whether an API key is available (environment or the
+// app's own), without reading the stored account.
+func HasAPIKey() bool { return os.Getenv("OPENSUBTITLES_API_KEY") != "" || AppAPIKey != "" }
+
 // New builds a client. Each setting comes from the environment first (CLI,
 // backward compatible), then from the secrets store (account only), then from
 // AppAPIKey (API key only).

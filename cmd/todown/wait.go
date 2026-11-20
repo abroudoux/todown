@@ -8,76 +8,72 @@ import (
 
 	"github.com/charmbracelet/bubbles/progress"
 
-	"github.com/abroudoux/todown/internal/transmission"
+	"github.com/abroudoux/todown/internal/engine"
 )
 
-// waitForDownload polls Transmission and draws a progress bar until the torrent
-// is fully downloaded. Ctrl+C stops waiting; the download goes on in Transmission.
-func waitForDownload(ctx context.Context, tr *transmission.Client, hash string) (transmission.Status, error) {
+// waitForDownload polls the engine and draws a progress bar until the
+// torrent is fully downloaded. Ctrl+C stops waiting.
+func waitForDownload(ctx context.Context, eng engine.Engine, hash string) (engine.Torrent, error) {
 	bar := progress.New(progress.WithDefaultGradient(), progress.WithWidth(32))
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 
 	unreachable := 0
-	var last transmission.Status
+	var last engine.Torrent
 	for {
-		st, err := tr.Get(hash)
+		t, err := eng.Get(hash)
 		switch {
-		case errors.Is(err, transmission.ErrUnreachable):
+		case errors.Is(err, engine.ErrUnreachable):
 			// Transmission closed or restarting: tolerate it for a while.
 			unreachable++
 			if unreachable > 30 {
 				fmt.Println()
-				return st, fmt.Errorf("Transmission ne répond plus depuis 1 minute: %w", err)
+				return t, fmt.Errorf("le moteur torrent ne répond plus depuis 1 minute: %w", err)
 			}
 		case err != nil:
 			fmt.Println()
-			return st, err
+			return t, err
 		default:
 			unreachable = 0
-			last = st
-			if st.Error == 3 { // local error (disk full, permissions...)
+			last = t
+			if t.State == engine.Error { // local error (disk full, permissions...)
 				fmt.Println()
-				return st, fmt.Errorf("Transmission: %s", st.ErrorString)
+				return t, fmt.Errorf("moteur torrent: %s", t.Error)
 			}
-			fmt.Printf("\r\033[K%s %s", bar.ViewAs(st.PercentDone), describe(st))
-			if st.Done() {
+			fmt.Printf("\r\033[K%s %s", bar.ViewAs(t.Progress), describe(t))
+			if t.State == engine.Done {
 				fmt.Println()
-				fmt.Printf("%s téléchargement terminé: %s\n", okStyle.Render("✓"), st.Path())
+				fmt.Printf("%s téléchargement terminé: %s\n", okStyle.Render("✓"), t.Path)
 				// Give Transmission a moment to rename "*.part" files.
 				time.Sleep(2 * time.Second)
-				return st, nil
+				return t, nil
 			}
 		}
 
 		select {
 		case <-ctx.Done():
 			fmt.Println()
-			msg := "le téléchargement continue dans Transmission"
-			if last.Name != "" {
-				msg += fmt.Sprintf(". Une fois fini, lance:\n  todown finish %q", last.Path())
-			}
-			return last, fmt.Errorf("%s", msg)
+			return last, ctx.Err()
 		case <-tick.C:
 		}
 	}
 }
 
-func describe(st transmission.Status) string {
-	switch st.State {
-	case 0:
-		return warnStyle.Render("en pause dans Transmission")
-	case 1, 2:
+func describe(t engine.Torrent) string {
+	switch t.State {
+	case engine.Paused:
+		return warnStyle.Render("en pause")
+	case engine.Checking:
 		return dimStyle.Render("vérification…")
-	case 3:
+	case engine.Queued:
 		return dimStyle.Render("en file d'attente…")
 	}
-	s := fmt.Sprintf("%s/s · %d pairs", humanBytes(st.RateDown), st.Peers)
-	if st.ETA >= 0 {
-		s += " · reste " + (time.Duration(st.ETA) * time.Second).String()
+	s := fmt.Sprintf("%s/s · %d pairs", humanBytes(t.Down), t.Seeders)
+	if t.ETA >= 0 {
+		s += " · reste " + (time.Duration(t.ETA) * time.Second).String()
 	}
-	if st.Error != 0 && st.ErrorString != "" {
-		s += " · " + warnStyle.Render(st.ErrorString)
+	if t.Error != "" {
+		s += " · " + warnStyle.Render(t.Error)
 	}
 	return dimStyle.Render(s)
 }

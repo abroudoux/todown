@@ -60,3 +60,19 @@ func TestNewEnvWins(t *testing.T) {
 }
 
 func secretsSet(u, p string) error { return secrets.SetOpenSubtitles(u, p) }
+
+func TestHasAPIKey(t *testing.T) {
+	isolateNew(t)
+	if HasAPIKey() {
+		t.Fatal("aucune clé attendue")
+	}
+	AppAPIKey = "app"
+	if !HasAPIKey() {
+		t.Fatal("clé de l'app ignorée")
+	}
+	AppAPIKey = ""
+	t.Setenv("OPENSUBTITLES_API_KEY", "k")
+	if !HasAPIKey() {
+		t.Fatal("clé d'environnement ignorée")
+	}
+}

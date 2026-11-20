@@ -1,3 +1,5 @@
+//go:build darwin
+
 package main
 
 import (
@@ -133,6 +135,19 @@ func uninstallCmd() int {
 	}
 	fmt.Printf("%s relance automatique désinstallée\n", okStyle.Render("✓"))
 	return 0
+}
+
+// agentSupported: the relaunch agent exists on macOS only.
+func agentSupported() bool { return true }
+
+// kickAgent asks launchd to start the watcher when the agent is installed,
+// so it runs with the agent's environment. kickstart without -k never kills
+// a running watcher.
+func kickAgent() bool {
+	if !agentInstalled() {
+		return false
+	}
+	return exec.Command("launchctl", "kickstart", launchdDomain()+"/"+agentLabel).Run() == nil
 }
 
 // agentInstalled reports whether the launchd agent is loaded.

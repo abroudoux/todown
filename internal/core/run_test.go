@@ -1,0 +1,239 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/abroudoux/todown/internal/engine"
+	"github.com/abroudoux/todown/internal/jobs"
+	"github.com/abroudoux/todown/internal/opensubtitles"
+)
+
+func job(t *testing.T, hash string) jobs.Job {
+	t.Helper()
+	l, err := jobs.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range l {
+		if j.Hash == hash {
+			return j
+		}
+	}
+	t.Fatalf("job %s absent", hash)
+	return jobs.Job{}
+}
+
+func hasJob(t *testing.T, hash string) bool {
+	t.Helper()
+	l, _ := jobs.List()
+	for _, j := range l {
+		if j.Hash == hash {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRunAddsQueuedJobsToEngine(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	c, _, _ := newTest(t, fe)
+	dl := t.TempDir()
+
+	torrentFile := filepath.Join(t.TempDir(), "x.torrent")
+	data := testMetainfo(t, "Faces.mkv")
+	os.WriteFile(torrentFile, data, 0o644)
+	h2, _ := infoHash(data)
+
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Year: 1968, Source: "magnet:?xt=urn:btih:aaaa&dn=Faces", DownloadDir: dl})
+	jobs.Add(jobs.Job{Hash: h2, Title: "Husbands", Year: 1970, Source: torrentFile, DownloadDir: dl})
+	jobs.Add(jobs.Job{Hash: "old", Title: "Sans source"}) // older job: nothing to add it from
+
+	if _, err := c.step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(fe.added) != 2 || fe.added[0] != (addCall{"magnet", "magnet:?xt=urn:btih:aaaa&dn=Faces", dl}) ||
+		fe.added[1].kind != "metainfo" || fe.added[1].dir != dl {
+		t.Fatalf("ajouts = %+v", fe.added)
+	}
+	if fe.limits["aaaa"] != 20 || fe.limits[h2] != 20 {
+		t.Fatalf("envoi non limité à 20 Ko/s: %v", fe.limits)
+	}
+	if j := job(t, "aaaa"); j.State != jobs.Pending {
+		t.Fatalf("job = %+v", j)
+	}
+	if j := job(t, "old"); j.State != jobs.Failed {
+		t.Fatalf("un job sans source doit échouer: %+v", j)
+	}
+
+	// A second pass does not add it again.
+	c.step(context.Background())
+	if len(fe.added) != 2 {
+		t.Fatalf("ajouté deux fois: %+v", fe.added)
+	}
+}
+
+func TestRunFinishesDownloadedFilm(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	c, aw, notes := newTest(t, fe)
+	raw := filepath.Join(t.TempDir(), "Faces (1968) [1080p]")
+	fe.put(engine.Torrent{Hash: "aaaa", Name: "Faces", Path: raw, State: engine.Done, Progress: 1})
+	saved := filepath.Join(torrentsDir(), "aaaa.torrent")
+	os.MkdirAll(filepath.Dir(saved), 0o755)
+	os.WriteFile(saved, []byte("d4:infoe"), 0o644)
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Year: 1968, OutDir: "/films", Source: saved})
+
+	var got Film
+	c.finish = func(ctx context.Context, f Film) (string, error) {
+		got = f
+		return "/films/(1968) Faces - 2h10.mkv", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c.ExitWhenIdle = true
+	if err := c.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got.Source != raw || got.OutDir != "/films" || got.Title != "Faces" {
+		t.Fatalf("finish appelé avec %+v", got)
+	}
+	j := job(t, "aaaa")
+	if j.State != jobs.Done || j.Output != "/films/(1968) Faces - 2h10.mkv" {
+		t.Fatalf("job = %+v", j)
+	}
+	if len(fe.removed) != 1 || fe.removed[0] != (removeCall{"aaaa", true}) {
+		t.Fatalf("fichiers bruts non supprimés: %+v", fe.removed)
+	}
+	if _, err := os.Stat(saved); !os.IsNotExist(err) {
+		t.Fatal(".torrent gardé après le film")
+	}
+	if len(*notes) != 1 || !strings.Contains((*notes)[0].title, "prêt") {
+		t.Fatalf("notifications = %+v", *notes)
+	}
+	if on, ok := aw.last(); !ok || on {
+		t.Fatalf("la veille doit être de nouveau permise en sortie: %v", aw.log)
+	}
+}
+
+func TestRunWaitsForSubtitleQuota(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	c, aw, notes := newTest(t, fe)
+	fe.put(engine.Torrent{Hash: "aaaa", Name: "Faces", Path: "/raw/Faces", State: engine.Done, Progress: 1})
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Year: 1968, OutDir: "/films"})
+
+	reset := time.Now().Add(time.Hour).Round(time.Second)
+	calls := 0
+	c.finish = func(ctx context.Context, f Film) (string, error) {
+		calls++
+		return "", &opensubtitles.QuotaError{ResetAt: reset}
+	}
+	for range 2 {
+		if _, err := c.step(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("finish appelé %d fois, attendu 1 (attente du quota)", calls)
+	}
+	j := job(t, "aaaa")
+	if j.State != jobs.Pending || !j.RetryAt.Equal(reset.Add(time.Minute)) || !strings.Contains(j.Error, "quota") {
+		t.Fatalf("job = %+v", j)
+	}
+	if len(*notes) != 1 || !strings.Contains((*notes)[0].title, "sous-titres") {
+		t.Fatalf("une seule notification attendue: %+v", *notes)
+	}
+	if len(fe.removed) != 0 {
+		t.Fatal("fichiers bruts supprimés avant le .mkv")
+	}
+	if on, _ := aw.last(); on {
+		t.Fatal("un film qui attend le quota ne doit pas empêcher la veille")
+	}
+	s, err := c.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Downloads) != 1 || s.Downloads[0].Job == nil || s.Downloads[0].Job.State != "quota" {
+		t.Fatalf("status = %+v", s.Downloads)
+	}
+
+	// Once the quota resets, the film is made.
+	jobs.Wait("aaaa", time.Now().Add(-time.Second), "quota")
+	c.finish = func(ctx context.Context, f Film) (string, error) { calls++; return "/films/x.mkv", nil }
+	c.step(context.Background())
+	if calls != 2 || job(t, "aaaa").State != jobs.Done {
+		t.Fatalf("film non repris après le quota: %+v", job(t, "aaaa"))
+	}
+}
+
+func TestKeepAwakeWhileDownloading(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	c, aw, _ := newTest(t, fe)
+	fe.put(engine.Torrent{Hash: "aaaa", Name: "Faces", State: engine.Downloading, Progress: 0.3})
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces"})
+
+	c.step(context.Background())
+	if on, _ := aw.last(); !on {
+		t.Fatal("veille non empêchée pendant un téléchargement")
+	}
+	jobs.SetPaused(true)
+	c.step(context.Background())
+	if on, _ := aw.last(); on {
+		t.Fatal("veille empêchée alors que tout est en pause")
+	}
+	jobs.SetPaused(false)
+	c.step(context.Background())
+	if on, _ := aw.last(); !on {
+		t.Fatal("veille non empêchée à la reprise")
+	}
+}
+
+func TestRunFailureIsReported(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	c, _, notes := newTest(t, fe)
+	fe.put(engine.Torrent{Hash: "aaaa", Name: "Faces", Path: "/raw", State: engine.Done, Progress: 1})
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Year: 1968})
+	c.finish = func(ctx context.Context, f Film) (string, error) { return "", errors.New("ffmpeg: boom\ndétails") }
+	c.step(context.Background())
+	if j := job(t, "aaaa"); j.State != jobs.Failed || !strings.Contains(j.Error, "boom") {
+		t.Fatalf("job = %+v", j)
+	}
+	if len(*notes) != 1 || (*notes)[0].msg != "Faces (1968): ffmpeg: boom" {
+		t.Fatalf("notifications = %+v", *notes)
+	}
+	if len(fe.removed) != 0 {
+		t.Fatal("fichiers bruts supprimés après un échec")
+	}
+}
+
+func TestRunWaitsWhileEngineUnreachable(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	fe.unreachable = true
+	c, _, _ := newTest(t, fe)
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Source: "magnet:?xt=urn:btih:aaaa"})
+	n, err := c.step(context.Background())
+	if err != nil || n != 1 {
+		t.Fatalf("step = %d, %v", n, err)
+	}
+	if j := job(t, "aaaa"); j.State != jobs.Pending {
+		t.Fatalf("un moteur injoignable ne doit pas faire échouer le film: %+v", j)
+	}
+}
+
+func TestRunWithoutEngineFails(t *testing.T) {
+	isolate(t)
+	c, _, _ := newTest(t, nil)
+	if err := c.Run(context.Background()); err == nil {
+		t.Fatal("Run sans moteur doit échouer")
+	}
+}

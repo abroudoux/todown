@@ -9,6 +9,17 @@ import (
 
 type transmissionEngine struct{ c *transmission.Client }
 
+// ErrUnreachable means the engine cannot be reached right now (the
+// Transmission daemon is stopped); calls may succeed later.
+var ErrUnreachable = transmission.ErrUnreachable
+
+// WrapTransmission wraps a Transmission client without touching the
+// daemon: for reading its state, or when it is not running yet (every call
+// then fails with ErrUnreachable).
+func WrapTransmission(client *transmission.Client) Engine {
+	return &transmissionEngine{c: client}
+}
+
 // NewTransmission wraps a Transmission client. It disables the daemon's
 // download queue so every movie downloads at once. An unreachable daemon is
 // reported as transmission.ErrUnreachable.

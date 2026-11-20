@@ -194,3 +194,18 @@ func TestTransmissionEngineSetUploadLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWrapTransmissionLeavesDaemonAlone(t *testing.T) {
+	c, calls := fakeRPC(t, map[string]string{"torrent-get": `{"result":"success","arguments":{"torrents":[]}}`})
+	e := WrapTransmission(c)
+	if cs := calls(); len(cs) != 0 {
+		t.Fatalf("appels à l'ouverture: %+v", cs)
+	}
+	if _, err := e.List(); err != nil {
+		t.Fatal(err)
+	}
+	dead := WrapTransmission(transmission.New(http.DefaultClient, "http://127.0.0.1:1/transmission/rpc"))
+	if _, err := dead.List(); !errors.Is(err, ErrUnreachable) {
+		t.Fatalf("want ErrUnreachable, got %v", err)
+	}
+}

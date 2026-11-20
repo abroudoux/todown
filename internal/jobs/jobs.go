@@ -47,6 +47,7 @@ type Job struct {
 	// files.
 	Source      string `json:"source,omitempty"`
 	DownloadDir string `json:"download_dir,omitempty"`
+	Size        int64  `json:"size,omitempty"` // bytes of the release, for disk-space checks
 }
 
 func (j Job) Name() string {
