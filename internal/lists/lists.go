@@ -9,8 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"syscall"
 	"time"
+
+	"github.com/gofrs/flock"
 
 	"github.com/abroudoux/todown/internal/jobs"
 )
@@ -122,27 +123,29 @@ func LockImport() (release func(), err error) { return lock("import.lock", false
 func ImportRunning() bool {
 	release, err := lock("import.lock", true)
 	if err != nil {
-		return errors.Is(err, syscall.EWOULDBLOCK)
+		return errors.Is(err, errLocked)
 	}
 	release()
 	return false
 }
 
+var errLocked = errors.New("verrou déjà pris")
+
 func lock(name string, nonBlocking bool) (func(), error) {
 	if err := os.MkdirAll(jobs.Dir(), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(jobs.Dir(), name), os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	how := syscall.LOCK_EX
+	l := flock.New(filepath.Join(jobs.Dir(), name))
 	if nonBlocking {
-		how |= syscall.LOCK_NB
-	}
-	if err := syscall.Flock(int(f.Fd()), how); err != nil {
-		f.Close()
+		ok, err := l.TryLock()
+		if err != nil {
+			return nil, fmt.Errorf("verrou %s: %w", name, err)
+		}
+		if !ok {
+			return nil, errLocked
+		}
+	} else if err := l.Lock(); err != nil {
 		return nil, fmt.Errorf("verrou %s: %w", name, err)
 	}
-	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+	return func() { l.Unlock() }, nil
 }

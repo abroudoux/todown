@@ -47,7 +47,7 @@ func startWatcher() error {
 	cmd.Stdin = nil
 	cmd.Stdout = logf
 	cmd.Stderr = logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // detach from the terminal
+	detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("lancement du suivi en arrière-plan: %w", err)
 	}

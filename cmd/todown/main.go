@@ -13,7 +13,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/charmbracelet/huh"
@@ -22,6 +21,7 @@ import (
 	"github.com/abroudoux/todown/internal/config"
 	"github.com/abroudoux/todown/internal/jobs"
 	"github.com/abroudoux/todown/internal/letterboxd"
+	"github.com/abroudoux/todown/internal/paths"
 	"github.com/abroudoux/todown/internal/transmission"
 	"github.com/abroudoux/todown/internal/yts"
 )
@@ -274,38 +274,18 @@ func newTransmission() *transmission.Client {
 
 // downloadsDir is where Transmission writes the raw files of films going to
 // outDir: a hidden folder out of the films folder, removed once the mkv is
-// made. By default ~/.local/share/todown/downloads; when outDir is on another
+// made. By default paths.DownloadsDir(); when outDir is on another
 // disk (an external drive), <outDir>/.todown-downloads, so the download fills
-// that disk and not the Mac's. TODOWN_DOWNLOAD_DIR overrides it.
+// that disk and not the system one. TODOWN_DOWNLOAD_DIR overrides it.
 func downloadsDir(outDir string) string {
 	if d := os.Getenv("TODOWN_DOWNLOAD_DIR"); d != "" {
 		return d
 	}
-	home, _ := os.UserHomeDir()
-	def := filepath.Join(home, ".local", "share", "todown", "downloads")
-	if outDir == "" || sameDisk(outDir, home) {
+	def := paths.DownloadsDir()
+	if outDir == "" || paths.SameDisk(outDir, def) {
 		return def
 	}
 	return filepath.Join(outDir, ".todown-downloads")
-}
-
-// disk identifies the volume of path (or of its nearest existing parent).
-func disk(path string) (uint64, bool) {
-	for p := path; ; p = filepath.Dir(p) {
-		var st syscall.Stat_t
-		if err := syscall.Stat(p, &st); err == nil {
-			return uint64(st.Dev), true
-		}
-		if p == filepath.Dir(p) {
-			return 0, false
-		}
-	}
-}
-
-func sameDisk(a, b string) bool {
-	da, oka := disk(a)
-	db, okb := disk(b)
-	return !oka || !okb || da == db
 }
 
 // addTorrent sends t to transmission-daemon (headless, no UI). It uses the

@@ -9,8 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/gofrs/flock"
+
+	"github.com/abroudoux/todown/internal/paths"
 )
 
 type State string
@@ -43,14 +46,8 @@ func (j Job) Name() string {
 	return j.Title
 }
 
-// Dir is where todown keeps its state and log (~/.local/state/todown).
-func Dir() string {
-	if d := os.Getenv("TODOWN_STATE_DIR"); d != "" {
-		return d
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "todown")
-}
+// Dir is where todown keeps its state and log (see paths.StateDir).
+func Dir() string { return paths.StateDir() }
 
 func LogPath() string { return filepath.Join(Dir(), "todown.log") }
 
@@ -62,15 +59,11 @@ func Update(fn func(jobs []Job) ([]Job, error)) error {
 	if err := os.MkdirAll(Dir(), 0o755); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(Dir(), "jobs.lock"), os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
+	lock := flock.New(filepath.Join(Dir(), "jobs.lock"))
+	if err := lock.Lock(); err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	defer lock.Unlock()
 
 	list, err := load()
 	if err != nil {
@@ -167,20 +160,19 @@ func TryLockWatcher() (release func(), ok bool, err error) {
 	if err := os.MkdirAll(Dir(), 0o755); err != nil {
 		return nil, false, err
 	}
-	f, err := os.OpenFile(filepath.Join(Dir(), "watcher.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	lock := flock.New(filepath.Join(Dir(), "watcher.lock"))
+	locked, err := lock.TryLock()
 	if err != nil {
 		return nil, false, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, false, nil
-		}
-		return nil, false, err
+	if !locked {
+		return nil, false, nil
 	}
-	f.Truncate(0)
-	fmt.Fprintf(f, "%d\n", os.Getpid())
-	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, true, nil
+	if f, err := os.OpenFile(lock.Path(), os.O_WRONLY|os.O_TRUNC, 0o644); err == nil {
+		fmt.Fprintf(f, "%d\n", os.Getpid())
+		f.Close()
+	}
+	return func() { lock.Unlock() }, true, nil
 }
 
 func pausedPath() string { return filepath.Join(Dir(), "paused") }

@@ -9,13 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/abroudoux/todown/internal/config"
 	"github.com/abroudoux/todown/internal/jobs"
 	"github.com/abroudoux/todown/internal/letterboxd"
 	"github.com/abroudoux/todown/internal/lists"
+	"github.com/abroudoux/todown/internal/paths"
 	"github.com/abroudoux/todown/internal/yts"
 )
 
@@ -112,7 +112,7 @@ func startImport(link, parent string) error {
 	}
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func importList(link, parent string, verbose bool) (lists.Report, error) {
 	// and the mkv both go there): all of them at once, plus one mkv being
 	// written at a time, while keeping listMinFree free.
 	tr := newTransmission()
-	free := freeBytes(r.Dir)
+	free := paths.FreeBytes(r.Dir)
 	left, mkv := committedOn(r.Dir)
 	for _, c := range todo {
 		need := left + c.t.SizeBytes + max(mkv, c.t.SizeBytes)
@@ -401,21 +401,12 @@ func committedOn(dir string) (left, mkv int64) {
 		if !ok {
 			continue
 		}
-		if sameDisk(t.DownloadDir, dir) {
+		if paths.SameDisk(t.DownloadDir, dir) {
 			left += t.Left
 		}
-		if sameDisk(j.OutDir, dir) {
+		if paths.SameDisk(j.OutDir, dir) {
 			mkv = max(mkv, t.Size)
 		}
 	}
 	return left, mkv
-}
-
-// freeBytes is the free space of dir, or -1 if unknown.
-func freeBytes(dir string) int64 {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(dir, &st); err != nil {
-		return -1
-	}
-	return int64(st.Bavail) * int64(st.Bsize)
 }
