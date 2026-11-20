@@ -67,10 +67,62 @@ func TestSecretsFallbackWhenKeyringUnavailable(t *testing.T) {
 	if err != nil || u != "bob" || p != "pw" {
 		t.Fatalf("got %q %q %v", u, p, err)
 	}
-	if err := ClearOpenSubtitles(); err != nil {
-		t.Fatal(err)
+	// The keyring is broken: Clear reports it, but the file is gone.
+	if err := ClearOpenSubtitles(); err == nil {
+		t.Fatal("erreur du trousseau attendue")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("fichier non supprimé: %v", err)
 	}
 	if u, p, _ := OpenSubtitles(); u != "" || p != "" {
 		t.Fatalf("attendu vide, got %q %q", u, p)
+	}
+}
+
+func TestSetRollsBackKeyringOnPartialFailure(t *testing.T) {
+	isolate(t)
+	keyring.MockInit()
+	if err := keyring.Set(service, userKey, "old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := keyring.Set(service, passKey, "oldpw"); err != nil {
+		t.Fatal(err)
+	}
+	orig := kSet
+	t.Cleanup(func() { kSet = orig })
+	kSet = func(svc, k, v string) error {
+		if k == passKey {
+			return errors.New("denied")
+		}
+		return orig(svc, k, v)
+	}
+	if err := SetOpenSubtitles("new", "newpw"); err != nil {
+		t.Fatal(err)
+	}
+	u, p, err := OpenSubtitles()
+	if err != nil || u != "new" || p != "newpw" {
+		t.Fatalf("got %q %q %v", u, p, err)
+	}
+}
+
+func TestClearReturnsKeyringFailure(t *testing.T) {
+	isolate(t)
+	keyring.MockInit()
+	if err := SetOpenSubtitles("a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	orig := kDelete
+	t.Cleanup(func() { kDelete = orig })
+	kDelete = func(svc, k string) error { return errors.New("locked") }
+	if err := ClearOpenSubtitles(); err == nil {
+		t.Fatal("erreur attendue")
+	}
+	kDelete = orig
+	// ErrNotFound alone is not an error.
+	if err := ClearOpenSubtitles(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ClearOpenSubtitles(); err != nil {
+		t.Fatalf("second clear: %v", err)
 	}
 }

@@ -20,6 +20,12 @@ const (
 	fileName = "secrets.json"
 )
 
+// Seams so tests can simulate partial keyring failures.
+var (
+	kSet    = keyring.Set
+	kDelete = keyring.Delete
+)
+
 func filePath() string { return filepath.Join(paths.ConfigDir(), fileName) }
 
 // usable reports whether err means the keyring itself works.
@@ -52,22 +58,32 @@ func OpenSubtitles() (user, pass string, err error) {
 
 // SetOpenSubtitles stores the account.
 func SetOpenSubtitles(user, pass string) error {
-	if err := keyring.Set(service, userKey, user); err == nil {
-		if err := keyring.Set(service, passKey, pass); err == nil {
+	if err := kSet(service, userKey, user); err == nil {
+		if err := kSet(service, passKey, pass); err == nil {
 			_ = removeFile()
 			return nil
 		}
+		// Roll back so the keyring never holds a user without its password.
+		_ = kDelete(service, userKey)
+		_ = kDelete(service, passKey)
 	}
 	return writeFile(user, pass)
 }
 
 // ClearOpenSubtitles removes the account from the keyring and the file.
-// An unavailable keyring holds nothing to clear, so only the file matters then.
+// A missing entry is fine; any other keyring failure is returned (after the
+// file has been removed) because a secret may still be stored.
 func ClearOpenSubtitles() error {
+	var kerr error
 	for _, k := range []string{userKey, passKey} {
-		_ = keyring.Delete(service, k)
+		if err := kDelete(service, k); err != nil && !errors.Is(err, keyring.ErrNotFound) && kerr == nil {
+			kerr = err
+		}
 	}
-	return removeFile()
+	if err := removeFile(); err != nil {
+		return err
+	}
+	return kerr
 }
 
 type fileData struct {
