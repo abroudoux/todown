@@ -11,7 +11,9 @@
 //
 // Routes (JSON in, JSON out, the same JSON as `todown json …`):
 //
-//	GET  /ping                      {"ok":true}: keeps the host alive
+//	GET  /ping                      {"ok":true, "version": …}: keeps the host alive
+//	POST /shutdown                  {"ok":true}: stops the host gracefully (a
+//	                                client of another version replaces it)
 //	GET  /status                    core.APIStatus
 //	POST /resolve      {link}       core.APIResolved
 //	POST /add          {link, hash, out_dir?, upload_kbps?}  core.APIJob
@@ -66,6 +68,7 @@ import (
 	"github.com/abroudoux/todown/internal/lists"
 	"github.com/abroudoux/todown/internal/paths"
 	"github.com/abroudoux/todown/internal/setup"
+	"github.com/abroudoux/todown/internal/version"
 )
 
 const (
@@ -124,6 +127,8 @@ type Server struct {
 	shutdownTimeout time.Duration // requests still answered after that are cancelled
 	drainTimeout    time.Duration // then wait that long for them and the imports
 
+	stopReq  chan struct{} // closed by POST /shutdown
+	stopOnce sync.Once
 	work     sync.WaitGroup // requests being answered and list imports
 	token    string
 	port     int
@@ -200,6 +205,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	}
 	s.port = ln.Addr().(*net.TCPAddr).Port
 	s.lastSeen.Store(time.Now().UnixNano())
+	s.stopReq = make(chan struct{})
 
 	// Requests and the imports they start run under workCtx: cancelled when
 	// the host stops, so none still uses the engine once Serve returns.
@@ -231,6 +237,9 @@ loop:
 		select {
 		case <-ctx.Done():
 			s.Logf("hôte arrêté")
+			break loop
+		case <-s.stopReq:
+			s.Logf("arrêt demandé par un client, hôte arrêté")
 			break loop
 		case err := <-srvErr:
 			result = err
@@ -378,7 +387,15 @@ func (s *Server) routes(mux *http.ServeMux, workCtx context.Context) {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, fmt.Errorf("commande inconnue: %s", strings.TrimPrefix(r.URL.Path, "/")))
 	})
-	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, r *http.Request) { reply(w, okResp) })
+	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]any{"ok": true, "version": version.Version})
+	})
+	// The same graceful stop as SIGTERM: the engine keeps its state, so the
+	// downloads go on in the next host.
+	mux.HandleFunc("POST /shutdown", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, okResp)
+		s.stopOnce.Do(func() { close(s.stopReq) })
+	})
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		st, err := c.Status()
 		if err == nil && s.Agent != nil {

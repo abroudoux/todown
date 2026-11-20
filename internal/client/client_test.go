@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -22,6 +25,7 @@ import (
 	"github.com/abroudoux/todown/internal/engine/enginetest"
 	"github.com/abroudoux/todown/internal/jobs"
 	"github.com/abroudoux/todown/internal/server"
+	"github.com/abroudoux/todown/internal/version"
 )
 
 // TestMain doubles as the host executable: Spawn runs `<exe> __serve`, and
@@ -29,6 +33,9 @@ import (
 // in-memory engine, in the temp state folder of the test (environment).
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "__serve" {
+		if v := os.Getenv("TODOWN_TEST_HOST_VERSION"); v != "" {
+			version.Version = v
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		c := core.New(config.Load(), enginetest.New())
@@ -307,5 +314,112 @@ func TestBundledHost(t *testing.T) {
 	t.Setenv("TODOWN_HOST_EXE", filepath.Join(dir, "absent"))
 	if _, err := bundledHost(app); err == nil {
 		t.Fatal("TODOWN_HOST_EXE absent: erreur attendue")
+	}
+}
+
+// hostPID is the pid of the running host.
+func hostPID(t *testing.T) int {
+	t.Helper()
+	info, err := server.ReadInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.PID
+}
+
+func requireVersion(t *testing.T, v string) {
+	t.Helper()
+	old := RequireVersion
+	RequireVersion = v
+	t.Cleanup(func() { RequireVersion = old })
+}
+
+func TestConnectReusesHostOfSameVersion(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+	t.Setenv("TODOWN_TEST_HOST_VERSION", "1.0.0")
+	requireVersion(t, "1.0.0")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Version() != "1.0.0" {
+		t.Fatalf("version = %q", c.Version())
+	}
+	pid := hostPID(t)
+	if _, err := Connect(ctx); err != nil || hostPID(t) != pid {
+		t.Fatalf("même version: hôte relancé (%v)", err)
+	}
+}
+
+func TestConnectReplacesHostOfOtherVersion(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+	t.Setenv("TODOWN_TEST_HOST_VERSION", "1.0.0")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	oldPID := hostPID(t)
+
+	// The app of version 2 arrives: the old host stops, the new one starts.
+	t.Setenv("TODOWN_TEST_HOST_VERSION", "2.0.0")
+	requireVersion(t, "2.0.0")
+	c, err := Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Version() != "2.0.0" || hostPID(t) == oldPID {
+		t.Fatalf("version = %q, pid %d (ancien %d)", c.Version(), hostPID(t), oldPID)
+	}
+}
+
+func TestDevBuildsDoNotRestartEachOther(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+	t.Setenv("TODOWN_TEST_HOST_VERSION", "dev")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pid := hostPID(t)
+	requireVersion(t, "dev")
+	if _, err := Connect(ctx); err != nil || hostPID(t) != pid {
+		t.Fatalf("dev contre dev: hôte relancé (%v)", err)
+	}
+}
+
+func TestConnectReportsHostThatWillNotStop(t *testing.T) {
+	isolate(t)
+	// An old host: /ping without version, no /shutdown.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ping" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"error":"commande inconnue: shutdown"}`))
+	}))
+	defer srv.Close()
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	os.MkdirAll(filepath.Dir(server.InfoPath()), 0o755)
+	os.WriteFile(server.InfoPath(), []byte(fmt.Sprintf(`{"port":%d,"token":"x","pid":999999}`, port)), 0o600)
+
+	requireVersion(t, "2.0.0")
+	oldStart, oldStop := StartHost, StopTimeout
+	started := false
+	StartHost = func() error { started = true; return nil }
+	StopTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { StartHost, StopTimeout = oldStart, oldStop })
+
+	_, err := Connect(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "autre version de todown") || started {
+		t.Fatalf("Connect = %v (lancement: %v)", err, started)
 	}
 }

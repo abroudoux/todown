@@ -25,6 +25,7 @@ import (
 	"github.com/abroudoux/todown/internal/engine/enginetest"
 	"github.com/abroudoux/todown/internal/jobs"
 	"github.com/abroudoux/todown/internal/lists"
+	"github.com/abroudoux/todown/internal/version"
 )
 
 // isolate points every todown folder to temp folders, so the tests never
@@ -415,4 +416,51 @@ func TestServeRewritesMissingInfo(t *testing.T) {
 		}
 	}
 	t.Fatal("serve.json disparu jamais réécrit")
+}
+
+func TestPingGivesVersion(t *testing.T) {
+	isolate(t)
+	old := version.Version
+	version.Version = "1.2.0"
+	t.Cleanup(func() { version.Version = old })
+	r := start(t, &Server{Core: newCore(t, enginetest.New())})
+	status, body := r.call(t, "GET", "ping", nil)
+	var p struct {
+		OK      bool   `json:"ok"`
+		Version string `json:"version"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &p) != nil || !p.OK || p.Version != "1.2.0" {
+		t.Fatalf("ping: %d %s", status, body)
+	}
+}
+
+func TestShutdownRouteStopsGracefully(t *testing.T) {
+	isolate(t)
+	r := start(t, &Server{Core: newCore(t, enginetest.New())})
+
+	// Without the token: refused, the host keeps running.
+	resp, err := http.Post(r.url("shutdown"), "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("sans jeton: %d", resp.StatusCode)
+	}
+
+	if status, body := r.call(t, "POST", "shutdown", nil); status != http.StatusOK {
+		t.Fatalf("shutdown: %d %s", status, body)
+	}
+	select {
+	case err := <-r.done:
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.done <- nil
+	case <-time.After(5 * time.Second):
+		t.Fatal("l'hôte ne s'arrête pas après /shutdown")
+	}
+	if _, err := os.Stat(InfoPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("serve.json doit être retiré à l'arrêt")
+	}
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/abroudoux/todown/internal/lists"
 	"github.com/abroudoux/todown/internal/server"
 	"github.com/abroudoux/todown/internal/setup"
+	"github.com/abroudoux/todown/internal/version"
 )
 
 // ErrNotRunning means no host answers (no serve.json, or a stale one).
@@ -36,6 +37,14 @@ var (
 	StartHost = Spawn
 	// StartTimeout is how long Connect waits for a host it started.
 	StartTimeout = 10 * time.Second
+	// RequireVersion: when set (the desktop app sets its own version),
+	// Connect replaces a host of another version: it asks it to stop
+	// (POST /shutdown, graceful: downloads go on in the new host) and starts
+	// its own. "dev" requires nothing, so dev builds never restart each other.
+	RequireVersion string
+	// StopTimeout is how long Connect waits for a host of another version
+	// to stop.
+	StopTimeout = 10 * time.Second
 	// restartEvery: Connect starts the host again that often while none
 	// answers and the lock is free.
 	restartEvery = time.Second
@@ -45,10 +54,11 @@ var (
 // (stopped while idle, or restarted), a request reconnects once through
 // Connect, which starts a new host if needed.
 type Client struct {
-	mu   sync.Mutex // guards info and base
-	info server.Info
-	base string
-	http *http.Client
+	mu      sync.Mutex // guards info, base and version
+	info    server.Info
+	base    string
+	version string
+	http    *http.Client
 }
 
 // Error is a failure reported by the host: Msg is its {"error"} message.
@@ -66,6 +76,13 @@ func (c *Client) Port() int {
 	return c.info.Port
 }
 
+// Version is the host's build version ("" for a host older than versions).
+func (c *Client) Version() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.version
+}
+
 // Dial connects to the running host, without starting one.
 func Dial(ctx context.Context) (*Client, error) {
 	info, err := server.ReadInfo()
@@ -77,10 +94,15 @@ func Dial(ctx context.Context) (*Client, error) {
 	defer cancel()
 	resp, err := c.try(pctx, "GET", "ping", nil) // no reconnection: this is the check
 	if err == nil {
-		resp.Body.Close()
+		var p struct {
+			Version string `json:"version"`
+		}
 		if resp.StatusCode != http.StatusOK {
 			err = hostError(resp.StatusCode, nil)
+		} else if json.NewDecoder(resp.Body).Decode(&p) == nil {
+			c.version = p.Version
 		}
+		resp.Body.Close()
 	}
 	if err != nil {
 		return nil, ErrNotRunning // stale serve.json: dead host, or the port is someone else's
@@ -98,7 +120,12 @@ func Dial(ctx context.Context) (*Client, error) {
 // harmless).
 func Connect(ctx context.Context) (*Client, error) {
 	if c, err := Dial(ctx); err == nil {
-		return c, nil
+		if !otherVersion(c.version) {
+			return c, nil
+		}
+		if err := c.stopHost(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if err := StartHost(); err != nil {
 		return nil, fmt.Errorf("lancement de l'hôte todown: %w", err)
@@ -130,6 +157,44 @@ func Connect(ctx context.Context) (*Client, error) {
 		return nil, errors.New("un autre processus todown tient le verrou sans répondre (hôte en cours d'arrêt, ou suivi d'une ancienne version qui s'arrêtera à la fin de ses téléchargements) : réessaie dans un instant (pid dans " + filepath.Join(jobs.Dir(), "watcher.pid") + ")")
 	}
 	return nil, fmt.Errorf("l'hôte todown n'a pas démarré en %s (journal: %s)", StartTimeout, jobs.LogPath())
+}
+
+// otherVersion reports whether a host of version v must be replaced.
+func otherVersion(v string) bool {
+	return RequireVersion != "" && !version.IsDev(RequireVersion) && v != RequireVersion
+}
+
+// stopHost asks the host (of another version) to stop and waits until it
+// no longer answers.
+func (c *Client) stopHost(ctx context.Context) error {
+	v := c.version
+	if v == "" {
+		v = "ancienne"
+	}
+	refused := fmt.Errorf("une autre version de todown (%s) tourne déjà et ne s'arrête pas : quitte-la (ou attends la fin de ses téléchargements) puis réessaie", v)
+	sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	resp, err := c.try(sctx, "POST", "shutdown", nil)
+	cancel()
+	if err != nil {
+		return refused
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return refused
+	}
+	deadline := time.Now().Add(StopTimeout)
+	for {
+		if _, err := Dial(ctx); err != nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			return refused
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // HostExe is the todown executable Spawn starts; "" means this executable
@@ -234,7 +299,7 @@ func (c *Client) send(ctx context.Context, method, route string, in any) (*http.
 		return nil, fmt.Errorf("hôte todown injoignable: %w", err)
 	}
 	c.mu.Lock()
-	c.info, c.base = nc.info, nc.base
+	c.info, c.base, c.version = nc.info, nc.base, nc.version
 	c.mu.Unlock()
 	return c.try(ctx, method, route, body)
 }
