@@ -20,6 +20,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/abroudoux/todown/internal/secrets"
 )
 
 const (
@@ -42,6 +44,36 @@ type Client struct {
 
 	base  string
 	token string
+}
+
+// AppAPIKey is the application's own API key, injected at build time with
+// -ldflags "-X github.com/abroudoux/todown/internal/opensubtitles.AppAPIKey=...".
+// It is empty in the repository.
+var AppAPIKey string
+
+// New builds a client. Each setting comes from the environment first (CLI,
+// backward compatible), then from the secrets store (account only), then from
+// AppAPIKey (API key only).
+func New(httpClient *http.Client) (*Client, error) {
+	c := &Client{
+		HTTP:     httpClient,
+		APIKey:   os.Getenv("OPENSUBTITLES_API_KEY"),
+		Username: os.Getenv("OPENSUBTITLES_USERNAME"),
+		Password: os.Getenv("OPENSUBTITLES_PASSWORD"),
+		base:     defaultBase,
+	}
+	if c.Username == "" && c.Password == "" {
+		if u, p, err := secrets.OpenSubtitles(); err == nil {
+			c.Username, c.Password = u, p
+		}
+	}
+	if c.APIKey == "" {
+		c.APIKey = AppAPIKey
+	}
+	if c.APIKey == "" {
+		return nil, ErrNoAPIKey
+	}
+	return c, nil
 }
 
 // FromEnv builds a client from the OPENSUBTITLES_* environment variables.

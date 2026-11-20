@@ -145,7 +145,7 @@ func finish(ctx context.Context, j job) error {
 
 // subtitles downloads and syncs every language; it returns the tracks to embed.
 func subtitles(ctx context.Context, j job, video, base string) []media.Track {
-	osc, err := opensubtitles.FromEnv(&http.Client{Timeout: 30 * time.Second})
+	osc, err := opensubtitles.New(&http.Client{Timeout: 30 * time.Second})
 	if err != nil {
 		warn("sous-titres ignorés: %v (crée une clé sur https://www.opensubtitles.com/consumers)", err)
 		return nil
