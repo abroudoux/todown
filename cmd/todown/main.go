@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/abroudoux/todown/internal/client"
 	"github.com/abroudoux/todown/internal/config"
 	"github.com/abroudoux/todown/internal/core"
 	"github.com/abroudoux/todown/internal/jobs"
@@ -43,14 +44,9 @@ func main() {
 		case "status", "st":
 			os.Exit(statusCmd())
 		case "watch":
-			if err := startWatcher(); err != nil {
-				fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("✗"), err)
-				os.Exit(1)
-			}
-			fmt.Println(okStyle.Render("●") + " suivi en arrière-plan actif (todown status pour voir l'avancement)")
-			os.Exit(0)
-		case "__watch":
 			os.Exit(watchCmd())
+		case "__serve", "__watch": // __watch: launchd agents of older versions
+			os.Exit(serveCmd())
 		case "clean":
 			os.Exit(cleanCmd())
 		case "retry":
@@ -84,7 +80,7 @@ func downloadCmd(args []string) int {
 	fs.StringVar(&o.quality, "q", "", "qualité voulue sans menu interactif: 720p, 1080p, 1080p.x265, 2160p, 3D, ou best")
 	fs.StringVar(&o.outDir, "o", defaultOutDir(), "dossier où enregistrer le .torrent et le film final")
 	fs.BoolVar(&o.noStart, "n", false, "ne pas télécharger (juste le .torrent)")
-	fs.BoolVar(&o.wait, "w", false, "attendre la fin au premier plan avec une barre de progression (au lieu de l'arrière-plan)")
+	fs.BoolVar(&o.wait, "w", false, "attendre la fin avec une barre de progression (Ctrl+C: le téléchargement continue en arrière-plan)")
 	fs.IntVar(&o.upload, "up", core.DefaultUploadKBps, "envoi max pendant le téléchargement, en Ko/s (0 = illimité)")
 	var seed, detachOnly bool
 	fs.BoolVar(&seed, "seed", false, "obsolète, sans effet: todown ne partage jamais après le téléchargement")
@@ -140,12 +136,12 @@ Variables d'environnement:
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	api := yts.New(client)
+	hc := &http.Client{Timeout: 30 * time.Second}
+	api := yts.New(hc)
 
 	failed := 0
 	for _, link := range fs.Args() {
-		if err := download(ctx, client, api, link, o); err != nil {
+		if err := download(ctx, hc, api, link, o); err != nil {
 			fmt.Fprintf(os.Stderr, "%s %s: %v\n", errStyle.Render("✗"), link, err)
 			failed++
 		}
@@ -159,8 +155,8 @@ Variables d'environnement:
 	return 0
 }
 
-func download(ctx context.Context, client *http.Client, api *yts.Client, link string, o downloadOpts) error {
-	film, err := letterboxd.Fetch(client, link)
+func download(ctx context.Context, hc *http.Client, api *yts.Client, link string, o downloadOpts) error {
+	film, err := letterboxd.Fetch(hc, link)
 	if err != nil {
 		return err
 	}
@@ -197,77 +193,28 @@ func download(ctx context.Context, client *http.Client, api *yts.Client, link st
 		return nil
 	}
 
-	if o.wait {
-		release, ok, err := jobs.TryLockWatcher()
-		if err != nil {
-			return err
-		}
-		if ok {
-			err := downloadAndWait(ctx, api, &film, movie, t, o)
-			release()
-			// What is left (this film after Ctrl+C, other queued films) goes
-			// on in the background.
-			if hasPending() {
-				if werr := startWatcher(); werr != nil && err == nil {
-					err = werr
-				}
-			}
-			if ctx.Err() != nil {
-				return errors.New("le téléchargement continue en arrière-plan (todown status pour voir l'avancement)")
-			}
-			return err
-		}
-		fmt.Printf("%s un suivi tourne déjà en arrière-plan: le film lui est confié\n", warnStyle.Render("!"))
+	if err := ensureEngine(); err != nil {
+		return err
 	}
-
-	c, done, err := openCore(false, true)
+	cl, err := client.Connect(ctx)
 	if err != nil {
 		return err
 	}
-	defer done()
-	c.UploadKBps = o.upload
-	j, err := c.Start(api, &film, movie, t, o.outDir)
+	j, err := cl.Add(ctx, link, t.Hash, client.AddOptions{OutDir: o.outDir, UploadKBps: &o.upload})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("%s téléchargement demandé: %s\n", okStyle.Render("▶"), j.Name)
-	if err := startWatcher(); err != nil {
+	if o.wait {
+		err := waitForFilm(ctx, cl, j.Hash)
+		if ctx.Err() != nil {
+			return errors.New("le téléchargement continue en arrière-plan (todown status pour voir l'avancement)")
+		}
 		return err
 	}
 	fmt.Printf("%s suivi en arrière-plan: le .mkv sous-titré sera créé à la fin du téléchargement\n  %s\n",
 		okStyle.Render("●"), dimStyle.Render("todown status pour voir l'avancement · journal: "+jobs.LogPath()))
 	return nil
-}
-
-// downloadAndWait hosts the engine in this process (the caller holds the
-// watcher lock), shows the progress and makes the mkv at the end.
-func downloadAndWait(ctx context.Context, api *yts.Client, film *letterboxd.Film, movie *yts.Movie, t *yts.Torrent, o downloadOpts) error {
-	c, done, err := openCore(true, true)
-	if err != nil {
-		return err
-	}
-	defer done()
-	c.UploadKBps = o.upload
-	j, err := c.Start(api, film, movie, t, o.outDir)
-	if err != nil {
-		return err
-	}
-	fmt.Printf("%s téléchargement démarré: %s\n", okStyle.Render("▶"), j.Name)
-	if _, err := waitForDownload(ctx, c.Engine(), j.Hash); err != nil {
-		return err
-	}
-	_, err = c.FinishNow(ctx, j.Hash)
-	return err
-}
-
-func hasPending() bool {
-	list, _ := jobs.List()
-	for _, j := range list {
-		if j.State == jobs.Pending || j.State == jobs.Running || j.State == jobs.Removing {
-			return true
-		}
-	}
-	return false
 }
 
 // choose shows an interactive picker listing every torrent of the movie.
@@ -314,7 +261,14 @@ func configCmd(args []string) int {
 		fmt.Printf("engine     %s\n", config.Load().EngineName())
 		return 0
 	case len(args) == 2 && args[0] == "films-dir":
-		if err := config.SetFilmsDir(args[1]); err != nil {
+		// Through the host when it runs, so it uses the new folder at once.
+		var err error
+		if cl, derr := client.Dial(context.Background()); derr == nil {
+			_, err = cl.SetFilmsDir(context.Background(), args[1])
+		} else {
+			err = config.SetFilmsDir(args[1])
+		}
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("✗"), err)
 			return 1
 		}
@@ -328,6 +282,9 @@ func configCmd(args []string) int {
 			return 1
 		}
 		fmt.Printf("%s moteur de téléchargement: %s\n", okStyle.Render("✓"), args[1])
+		if _, err := client.Dial(context.Background()); err == nil {
+			fmt.Println(dimStyle.Render("  pris en compte au prochain démarrage de l'hôte (il s'arrête seul une fois inactif)"))
+		}
 		return 0
 	}
 	fmt.Fprintln(os.Stderr, "Usage: todown config [films-dir <dossier> | engine embedded|transmission]")

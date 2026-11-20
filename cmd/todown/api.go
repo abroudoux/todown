@@ -17,61 +17,45 @@ package main
 //	todown json missing | missing-clear          films de listes non téléchargés
 //	todown json missing-remove <lien/slug>...    en oublie certains
 //
-// Every command prints one JSON object on stdout. On failure it prints
-// {"error": "..."} and exits with status 1.
+// Every command is answered by the host process (todown __serve, started
+// when needed) and prints its JSON answer on stdout, byte for byte. On
+// failure it prints {"error": "..."} and exits with status 1.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 
-	"github.com/abroudoux/todown/internal/core"
+	"github.com/abroudoux/todown/internal/client"
 )
 
 func jsonCmd(args []string) int {
 	if len(args) == 0 {
 		return jsonFail(errors.New("usage: todown json resolve|add|status|remove"))
 	}
-	// Adding and removing need the engine; with the embedded one, the
-	// background watcher hosts it and completes them.
-	start := args[0] == "add"
-	c, done, err := openCore(false, start)
-	if err != nil {
-		return jsonFail(err)
-	}
-	defer done()
-
-	var out any
+	method, route := "POST", args[0]
+	var in any
 	switch args[0] {
 	case "resolve":
 		if len(args) != 2 {
 			return jsonFail(errors.New("usage: todown json resolve <lien>"))
 		}
-		out, err = c.Resolve(args[1])
+		in = map[string]string{"link": args[1]}
 	case "add":
 		// A trailing "seed" from older apps is ignored: todown never seeds.
 		if len(args) != 3 && !(len(args) == 4 && args[3] == "seed") {
 			return jsonFail(errors.New("usage: todown json add <lien> <hash>"))
 		}
-		out, err = c.Add(args[1], args[2])
-		if err == nil {
-			err = startWatcher()
+		if err := ensureEngine(); err != nil {
+			return jsonFail(err)
 		}
-	case "status":
-		var s core.APIStatus
-		s, err = c.Status()
-		if err == nil {
-			s.Agent = agentInstalled()
-			s.SubtitlesReady = s.SubtitlesReady || s.Agent
-		}
-		out = s
-	case "pause-all", "resume-all":
-		err = c.PauseAll(args[0] == "pause-all")
-		if err == nil && c.Engine() == nil {
-			err = startWatcher() // the host applies it
-		}
-		out = map[string]bool{"ok": err == nil}
+		in = map[string]string{"link": args[1], "hash": args[2]}
+	case "status", "missing":
+		method = "GET"
+	case "pause-all", "resume-all", "missing-clear":
 	case "list-import":
 		// Downloads every film of a list, in the background.
 		if len(args) != 2 && len(args) != 3 {
@@ -81,66 +65,55 @@ func jsonCmd(args []string) int {
 		if len(args) == 3 {
 			parent = args[2]
 		}
-		err = startImport(args[1], parent)
-		out = map[string]bool{"ok": err == nil}
+		if err := ensureEngine(); err != nil {
+			return jsonFail(err)
+		}
+		in = map[string]string{"link": args[1], "parent": parent}
 	case "films-dir":
 		// todown json films-dir [dossier]: get or set the default folder
-		if len(args) == 2 {
-			err = c.SetFilmsDir(args[1])
+		if len(args) >= 2 {
+			in = map[string]string{"dir": args[1]}
+		} else {
+			method = "GET"
 		}
-		out = map[string]string{"films_dir": c.FilmsDir()}
-	case "missing":
-		out, err = c.Missing()
-	case "missing-clear":
-		err = c.ClearMissing()
-		out = map[string]bool{"ok": err == nil}
 	case "missing-remove":
 		// todown json missing-remove <url/slug>...: forgets films not downloaded
-		err = c.RemoveMissing(args[1:]...)
-		out = map[string]bool{"ok": err == nil}
+		in = map[string][]string{"ids": args[1:]}
 	case "remove":
 		if len(args) != 2 {
 			return jsonFail(errors.New("usage: todown json remove <hash>"))
 		}
-		err = c.Forget(args[1])
-		out = map[string]bool{"ok": err == nil}
+		in = map[string]string{"hash": args[1]}
 	case "pause", "resume":
 		if len(args) != 2 {
 			return jsonFail(fmt.Errorf("usage: todown json %s <hash>", args[0]))
 		}
-		err = c.Pause(args[1], args[0] == "pause")
-		out = map[string]bool{"ok": err == nil}
+		in = map[string]string{"hash": args[1]}
 	case "delete":
 		// todown json delete <hash> [data]: "data" is accepted for older
 		// apps; a download's own files are always erased, a finished mkv never.
 		if len(args) < 2 || len(args) > 3 {
 			return jsonFail(errors.New("usage: todown json delete <hash> [data]"))
 		}
-		r := c.Delete(args[1])
-		if len(r.Errors) > 0 {
-			err = errors.New(r.Errors[0])
-		}
-		out = map[string]bool{"ok": err == nil}
-		deleted(c, r)
+		in = map[string]string{"hash": args[1]}
 	case "delete-many":
-		r := c.Delete(args[1:]...)
-		out = r
-		deleted(c, r)
+		in = map[string][]string{"hashes": args[1:]}
 	default:
-		err = fmt.Errorf("commande inconnue: %s", args[0])
+		return jsonFail(fmt.Errorf("commande inconnue: %s", args[0]))
 	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	cl, err := client.Connect(ctx)
 	if err != nil {
 		return jsonFail(err)
 	}
-	json.NewEncoder(os.Stdout).Encode(out)
-	return 0
-}
-
-// deleted starts the watcher when removals are left to the host.
-func deleted(c *core.Core, r core.DeleteResult) {
-	if c.Engine() == nil && r.Deleted > 0 {
-		_ = startWatcher()
+	out, err := cl.Call(ctx, method, route, in)
+	if err != nil {
+		return jsonFail(err)
 	}
+	os.Stdout.Write(out)
+	return 0
 }
 
 func jsonFail(err error) int {

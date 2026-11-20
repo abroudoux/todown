@@ -18,39 +18,41 @@ import (
 	"github.com/abroudoux/todown/internal/transmission"
 )
 
-// openCore builds the Core of a command with the configured engine.
-//
-//   - host: this process hosts the downloads (the caller holds the watcher
-//     lock). The embedded engine lives in one process only: without host it
-//     is not opened and the films are queued for the background watcher.
-//   - start: with Transmission, start the daemon when it does not answer.
-//
+// openHost builds the Core of the host process (todown __serve) with the
+// configured engine; the caller holds the single-instance lock, taken
+// before the embedded engine is opened (it lives in one process only).
+// Transmission is not started from here: a client starts it before asking
+// for a download (ensureEngine), and the host retries while it is down.
 // done closes the engine.
-func openCore(host, start bool) (c *core.Core, done func(), err error) {
+func openHost() (c *core.Core, done func(), err error) {
 	cfg := config.Load()
 	var eng engine.Engine
 	switch cfg.EngineName() {
 	case config.EngineTransmission:
-		if !host && !start {
-			// Reading the state: answer fast, leave the daemon's settings alone.
-			eng = engine.WrapTransmission(newTransmission(3 * time.Second))
-		} else if eng, err = transmissionEngine(start); err != nil {
+		if eng, err = transmissionEngine(false); err != nil {
 			return nil, nil, err
 		}
 	default:
-		if host {
-			if eng, err = engine.NewEmbedded(filepath.Join(paths.DataDir(), "engine")); err != nil {
-				return nil, nil, err
-			}
+		if eng, err = engine.NewEmbedded(filepath.Join(paths.DataDir(), "engine")); err != nil {
+			return nil, nil, err
 		}
 	}
 	c = core.New(cfg, eng)
-	c.Logf = func(format string, args ...any) { fmt.Printf(format+"\n", args...) }
-	return c, func() {
-		if eng != nil {
-			eng.Close()
-		}
-	}, nil
+	return c, func() { eng.Close() }, nil
+}
+
+// ensureEngine starts transmission-daemon when it is the configured engine
+// and does not answer, before a download is asked to the host (todown did
+// so before the host existed). Nothing to do with the embedded engine.
+func ensureEngine() error {
+	if config.Load().EngineName() != config.EngineTransmission {
+		return nil
+	}
+	e, err := transmissionEngine(true)
+	if err != nil {
+		return err
+	}
+	return e.Close()
 }
 
 func newTransmission(timeout time.Duration) *transmission.Client {

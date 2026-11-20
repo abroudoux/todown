@@ -17,9 +17,9 @@ import (
 
 const agentLabel = "com.todown.watcher"
 
-// agentInterval: launchd starts `todown __watch` at login and then every
-// agentInterval seconds. The single-instance lock makes extra starts exit
-// immediately, and an empty queue exits right away, so this is cheap.
+// agentInterval: launchd starts the host (`todown __serve`) at login and
+// then every agentInterval seconds. The single-instance lock makes extra
+// starts exit immediately, and an idle host stops after 5 minutes.
 const agentInterval = 1800
 
 // Environment variables copied into the agent: launchd does not read ~/.zshrc.
@@ -48,7 +48,7 @@ func installCmd() int {
 const legacyListAgentLabel = "com.todown.lists"
 
 func installAgent() error {
-	path, missing, err := writeAgent(agentLabel, []string{"__watch"},
+	path, missing, err := writeAgent(agentLabel, []string{"__serve"},
 		"\t<key>StartInterval</key>\n\t<integer>"+fmt.Sprint(agentInterval)+"</integer>\n")
 	if err != nil {
 		return err
@@ -140,14 +140,43 @@ func uninstallCmd() int {
 // agentSupported: the relaunch agent exists on macOS only.
 func agentSupported() bool { return true }
 
-// kickAgent asks launchd to start the watcher when the agent is installed,
-// so it runs with the agent's environment. kickstart without -k never kills
-// a running watcher.
+// kickAgent asks launchd to start the host when the agent is installed and
+// starts this very todown on the same state folder, so the host runs with
+// the agent's environment. kickstart without -k never kills a running host.
 func kickAgent() bool {
-	if !agentInstalled() {
+	if !agentRunsThis() || !agentInstalled() {
 		return false
 	}
 	return exec.Command("launchctl", "kickstart", launchdDomain()+"/"+agentLabel).Run() == nil
+}
+
+// agentRunsThis reports whether the agent's plist runs this executable with
+// this process's state folder: otherwise the host it starts would not be
+// the one this process looks for (another build, TODOWN_STATE_DIR).
+func agentRunsThis() bool {
+	data, err := os.ReadFile(plistPath(agentLabel))
+	if err != nil {
+		return false
+	}
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		return false
+	}
+	plist := string(data)
+	str := func(s string) string {
+		var b bytes.Buffer
+		xml.EscapeText(&b, []byte(s))
+		return "<string>" + b.String() + "</string>"
+	}
+	if !strings.Contains(plist, str(exe)) {
+		return false
+	}
+	state := os.Getenv("TODOWN_STATE_DIR")
+	hasState := strings.Contains(plist, "<key>TODOWN_STATE_DIR</key>")
+	return state == "" && !hasState || state != "" && hasState && strings.Contains(plist, str(state))
 }
 
 // agentInstalled reports whether the launchd agent is loaded.

@@ -1,18 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
-
-	"github.com/abroudoux/todown/internal/jobs"
-	"github.com/abroudoux/todown/internal/letterboxd"
-	"github.com/abroudoux/todown/internal/lists"
 )
 
 // Letterboxd lists: a list link downloads all its films at once into
-// <dossier>/<list name>/ (see core.ImportList).
+// <dossier>/<list name>/ (see core.ImportList), in the host.
 
 const listUsage = `Usage:
   todown list [-o dossier] <lien-de-liste>
@@ -26,13 +22,17 @@ Les films déjà présents sont ignorés: réimporter une liste retente ceux qui
 `
 
 func listCmd(args []string) int {
+	ctx := context.Background()
 	switch {
 	case len(args) == 0:
-		return listShow()
+		return listShow(ctx)
 	case len(args) == 1 && args[0] == "clear":
-		if err := lists.Update(func(s *lists.Store) error { s.Missing = nil; return nil }); err != nil {
-			fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("✗"), err)
+		cl, ok := connect(ctx)
+		if !ok {
 			return 1
+		}
+		if err := cl.ClearMissing(ctx); err != nil {
+			return fail(err)
 		}
 		fmt.Printf("%s liste des films introuvables vidée\n", okStyle.Render("✓"))
 		return 0
@@ -41,21 +41,16 @@ func listCmd(args []string) int {
 		if len(args) == 3 {
 			parent, link = args[1], args[2]
 		}
-		c, done, err := openCore(false, true)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("✗"), err)
+		if err := ensureEngine(); err != nil {
+			return fail(err)
+		}
+		cl, ok := connect(ctx)
+		if !ok {
 			return 1
 		}
-		defer done()
-		r, err := c.ImportList(link, parent)
+		r, err := cl.ImportListWait(ctx, link, parent)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("✗"), err)
-			return 1
-		}
-		if r.Started > 0 {
-			if err := startWatcher(); err != nil {
-				fmt.Printf("  ✗ suivi en arrière-plan: %v\n", err)
-			}
+			return fail(err)
 		}
 		fmt.Printf("%s %s: %d lancé(s), %d déjà là, %d introuvable(s) → %s\n",
 			okStyle.Render("✓"), r.List, r.Started, r.Present, r.Missing, r.Dir)
@@ -68,42 +63,14 @@ func listCmd(args []string) int {
 	return 2
 }
 
-// startImport imports a list in the background (the app does not wait).
-// parent is optional (see core.ImportList).
-func startImport(link, parent string) error {
-	if _, err := letterboxd.NormalizeListURL(link); err != nil {
-		return err
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(jobs.Dir(), 0o755); err != nil {
-		return err
-	}
-	logf, err := os.OpenFile(jobs.LogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return err
-	}
-	defer logf.Close()
-	args := []string{"list", link}
-	if parent != "" {
-		args = []string{"list", "-o", parent, link}
-	}
-	cmd := exec.Command(exe, args...)
-	cmd.Stdout, cmd.Stderr = logf, logf
-	detach(cmd)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
-}
-
-func listShow() int {
-	s, err := lists.Load()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("✗"), err)
+func listShow(ctx context.Context) int {
+	cl, ok := connect(ctx)
+	if !ok {
 		return 1
+	}
+	s, err := cl.Missing(ctx)
+	if err != nil {
+		return fail(err)
 	}
 	if s.Importing != "" {
 		fmt.Printf("%s import de %s en cours\n", okStyle.Render("●"), s.Importing)
