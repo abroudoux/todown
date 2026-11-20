@@ -1,6 +1,7 @@
-// Package secrets stores the OpenSubtitles account in the OS keyring
-// (Keychain, Credential Manager, Secret Service), falling back to a 0600 JSON
-// file in the config directory when no keyring is usable.
+// Package secrets stores the OpenSubtitles account (and an optional personal
+// API key) in the OS keyring (Keychain, Credential Manager, Secret Service),
+// falling back to a 0600 JSON file in the config directory when no keyring is
+// usable.
 package secrets
 
 import (
@@ -17,6 +18,7 @@ const (
 	service  = "todown"
 	userKey  = "opensubtitles-user"
 	passKey  = "opensubtitles-pass"
+	apiKey   = "opensubtitles-apikey"
 	fileName = "secrets.json"
 )
 
@@ -89,14 +91,14 @@ func Account() (user, where string) {
 func SetOpenSubtitles(user, pass string) error {
 	if err := kSet(service, userKey, user); err == nil {
 		if err := kSet(service, passKey, pass); err == nil {
-			_ = removeFile()
+			_ = updateFile(func(d *fileData) { d.User, d.Pass = "", "" })
 			return nil
 		}
 		// Roll back so the keyring never holds a user without its password.
 		_ = kDelete(service, userKey)
 		_ = kDelete(service, passKey)
 	}
-	return writeFile(user, pass)
+	return updateFile(func(d *fileData) { d.User, d.Pass = user, pass })
 }
 
 // ClearOpenSubtitles removes the account from the keyring and the file.
@@ -109,38 +111,91 @@ func ClearOpenSubtitles() error {
 			kerr = err
 		}
 	}
-	if err := removeFile(); err != nil {
+	if err := updateFile(func(d *fileData) { d.User, d.Pass = "", "" }); err != nil {
+		return err
+	}
+	return kerr
+}
+
+// APIKey returns the personal OpenSubtitles API key stored by the user (or
+// migrated from an older todown), or "" if none. It overrides the app's own
+// key, not the OPENSUBTITLES_API_KEY environment variable.
+func APIKey() string {
+	k, err := keyring.Get(service, apiKey)
+	if err == nil && k != "" {
+		return k
+	}
+	d, ferr := readData()
+	if ferr != nil {
+		return ""
+	}
+	return d.APIKey
+}
+
+// SetAPIKey stores the personal API key.
+func SetAPIKey(key string) error {
+	if err := kSet(service, apiKey, key); err == nil {
+		_ = updateFile(func(d *fileData) { d.APIKey = "" })
+		return nil
+	}
+	return updateFile(func(d *fileData) { d.APIKey = key })
+}
+
+// ClearAPIKey removes the personal API key from the keyring and the file.
+func ClearAPIKey() error {
+	var kerr error
+	if err := kDelete(service, apiKey); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		kerr = err
+	}
+	if err := updateFile(func(d *fileData) { d.APIKey = "" }); err != nil {
 		return err
 	}
 	return kerr
 }
 
 type fileData struct {
-	User string `json:"opensubtitles_user"`
-	Pass string `json:"opensubtitles_pass"`
+	User   string `json:"opensubtitles_user"`
+	Pass   string `json:"opensubtitles_pass"`
+	APIKey string `json:"opensubtitles_api_key,omitempty"`
 }
 
 func readFile() (string, string, error) {
-	b, err := os.ReadFile(filePath())
-	if errors.Is(err, os.ErrNotExist) {
-		return "", "", nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	var d fileData
-	if err := json.Unmarshal(b, &d); err != nil {
-		return "", "", err
-	}
-	return d.User, d.Pass, nil
+	d, err := readData()
+	return d.User, d.Pass, err
 }
 
-func writeFile(user, pass string) error {
+func readData() (fileData, error) {
+	var d fileData
+	b, err := os.ReadFile(filePath())
+	if errors.Is(err, os.ErrNotExist) {
+		return d, nil
+	}
+	if err != nil {
+		return d, err
+	}
+	err = json.Unmarshal(b, &d)
+	return d, err
+}
+
+// updateFile changes the file with fn; an empty result removes the file.
+func updateFile(fn func(*fileData)) error {
+	d, err := readData()
+	if err != nil {
+		d = fileData{} // unreadable: start over
+	}
+	fn(&d)
+	if d == (fileData{}) {
+		return removeFile()
+	}
+	return writeFile(d)
+}
+
+func writeFile(d fileData) error {
 	dir := paths.ConfigDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	b, err := json.Marshal(fileData{User: user, Pass: pass})
+	b, err := json.Marshal(d)
 	if err != nil {
 		return err
 	}

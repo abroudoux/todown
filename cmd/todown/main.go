@@ -21,6 +21,7 @@ import (
 	"github.com/abroudoux/todown/internal/core"
 	"github.com/abroudoux/todown/internal/jobs"
 	"github.com/abroudoux/todown/internal/letterboxd"
+	"github.com/abroudoux/todown/internal/migrate"
 	"github.com/abroudoux/todown/internal/transmission"
 	"github.com/abroudoux/todown/internal/yts"
 )
@@ -37,6 +38,9 @@ var (
 func defaultOutDir() string { return config.FilmsDir() }
 
 func main() {
+	if !migrateFirst(os.Args[1:]) {
+		os.Exit(1)
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "finish":
@@ -289,4 +293,36 @@ func configCmd(args []string) int {
 	}
 	fmt.Fprintln(os.Stderr, "Usage: todown config [films-dir <dossier> | engine embedded|transmission]")
 	return 2
+}
+
+// migrateFirst takes over the installation of an older todown (once), before
+// anything creates the new state folder. The host logs to todown.log; the
+// other commands print to the terminal. It returns false when the command
+// must not go on (the old state could not be moved).
+func migrateFirst(args []string) bool {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "-help" || args[0] == "--help" || args[0] == "help" {
+		return true
+	}
+	serve := args[0] == "__serve" || args[0] == "__watch"
+	logf := func(format string, a ...any) {
+		if serve {
+			logLine(format, a...)
+		}
+	}
+	res, err := migrate.Run(logf)
+	if err != nil {
+		if serve {
+			logLine("erreur: migration: %v", err)
+		} else {
+			fmt.Fprintf(os.Stderr, "%s migration de l'ancienne installation: %v\n", errStyle.Render("✗"), err)
+		}
+		return false
+	}
+	if res.Migrated && !serve {
+		fmt.Printf("%s ancienne installation de todown reprise\n", okStyle.Render("✓"))
+		for _, w := range res.Warnings {
+			fmt.Fprintf(os.Stderr, "  %s %s\n", warnStyle.Render("!"), w)
+		}
+	}
+	return true
 }

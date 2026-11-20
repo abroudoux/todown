@@ -168,3 +168,62 @@ func TestAccount(t *testing.T) {
 		t.Fatalf("fichier: %q %q", u, where)
 	}
 }
+
+func TestAPIKeyRoundTrip(t *testing.T) {
+	isolate(t)
+	keyring.MockInit()
+	if k := APIKey(); k != "" {
+		t.Fatalf("vide attendu, got %q", k)
+	}
+	if err := SetAPIKey("perso"); err != nil {
+		t.Fatal(err)
+	}
+	if k := APIKey(); k != "perso" {
+		t.Fatalf("got %q", k)
+	}
+	// Clearing the account keeps the API key.
+	SetOpenSubtitles("a", "b")
+	if err := ClearOpenSubtitles(); err != nil {
+		t.Fatal(err)
+	}
+	if k := APIKey(); k != "perso" {
+		t.Fatalf("clé perdue avec le compte: %q", k)
+	}
+	if err := ClearAPIKey(); err != nil {
+		t.Fatal(err)
+	}
+	if k := APIKey(); k != "" {
+		t.Fatalf("clé non effacée: %q", k)
+	}
+}
+
+func TestAPIKeyFileFallbackKeepsAccount(t *testing.T) {
+	isolate(t)
+	keyring.MockInitWithError(errors.New("no dbus"))
+	if err := SetOpenSubtitles("bob", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetAPIKey("perso"); err != nil {
+		t.Fatal(err)
+	}
+	if u, p, err := OpenSubtitles(); err != nil || u != "bob" || p != "pw" {
+		t.Fatalf("compte perdu: %q %q %v", u, p, err)
+	}
+	if k := APIKey(); k != "perso" {
+		t.Fatalf("got %q", k)
+	}
+	ClearOpenSubtitles()
+	if k := APIKey(); k != "perso" {
+		t.Fatalf("clé perdue avec le compte: %q", k)
+	}
+	if err := SetOpenSubtitles("eve", "pw2"); err != nil {
+		t.Fatal(err)
+	}
+	if k := APIKey(); k != "perso" {
+		t.Fatalf("clé perdue en changeant de compte: %q", k)
+	}
+	path := filepath.Join(paths.ConfigDir(), "secrets.json")
+	if fi, err := os.Stat(path); err != nil || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Fatalf("fichier: %v %v", fi, err)
+	}
+}

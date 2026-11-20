@@ -78,10 +78,13 @@ func DownloadsDir() string {
 	return filepath.Join(DataDir(), "downloads")
 }
 
-// MigrateLegacy moves the old state folder (~/.local/state/todown) to
-// StateDir() when the old one exists and the new one does not.
+// LegacyStateDir is the state folder of older versions (~/.local/state/todown).
+func LegacyStateDir() string { return filepath.Join(home(), ".local", "state", app) }
+
+// MigrateLegacy moves the old state folder (LegacyStateDir) to StateDir()
+// when the old one exists and the new one does not.
 func MigrateLegacy() error {
-	legacy := filepath.Join(home(), ".local", "state", app)
+	legacy := LegacyStateDir()
 	state := StateDir()
 	if filepath.Clean(legacy) == filepath.Clean(state) {
 		return nil

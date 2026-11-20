@@ -58,17 +58,29 @@ type Client struct {
 // It is empty in the repository.
 var AppAPIKey string
 
-// HasAPIKey reports whether an API key is available (environment or the
-// app's own), without reading the stored account.
-func HasAPIKey() bool { return os.Getenv("OPENSUBTITLES_API_KEY") != "" || AppAPIKey != "" }
+// HasAPIKey reports whether an API key is available (environment, the
+// user's stored key or the app's own), without reading the stored account.
+func HasAPIKey() bool { return apiKey() != "" }
+
+// apiKey is the API key to use: OPENSUBTITLES_API_KEY, else the personal key
+// stored with the secrets (migrated from an older todown), else AppAPIKey.
+func apiKey() string {
+	if k := os.Getenv("OPENSUBTITLES_API_KEY"); k != "" {
+		return k
+	}
+	if k := secrets.APIKey(); k != "" {
+		return k
+	}
+	return AppAPIKey
+}
 
 // New builds a client. Each setting comes from the environment first (CLI,
-// backward compatible), then from the secrets store (account only), then from
-// AppAPIKey (API key only).
+// backward compatible), then from the secrets store, then from AppAPIKey
+// (API key only).
 func New(httpClient *http.Client) (*Client, error) {
 	c := &Client{
 		HTTP:     httpClient,
-		APIKey:   os.Getenv("OPENSUBTITLES_API_KEY"),
+		APIKey:   apiKey(),
 		Username: os.Getenv("OPENSUBTITLES_USERNAME"),
 		Password: os.Getenv("OPENSUBTITLES_PASSWORD"),
 		base:     BaseURL,
@@ -79,9 +91,6 @@ func New(httpClient *http.Client) (*Client, error) {
 		}
 	}
 	if c.APIKey == "" {
-		c.APIKey = AppAPIKey
-	}
-	if c.APIKey == "" {
 		return nil, ErrNoAPIKey
 	}
 	return c, nil
@@ -90,10 +99,7 @@ func New(httpClient *http.Client) (*Client, error) {
 // CheckLogin logs in with user and pass to check them (ErrBadLogin when
 // rejected), using the API key of New.
 func CheckLogin(httpClient *http.Client, user, pass string) error {
-	key := os.Getenv("OPENSUBTITLES_API_KEY")
-	if key == "" {
-		key = AppAPIKey
-	}
+	key := apiKey()
 	if key == "" {
 		return ErrNoAPIKey
 	}

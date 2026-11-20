@@ -76,3 +76,27 @@ func TestHasAPIKey(t *testing.T) {
 		t.Fatal("clé d'environnement ignorée")
 	}
 }
+
+func TestStoredAPIKeyOverridesAppKey(t *testing.T) {
+	isolateNew(t)
+	AppAPIKey = "appkey"
+	if err := secrets.SetAPIKey("perso"); err != nil {
+		t.Fatal(err)
+	}
+	if !HasAPIKey() {
+		t.Fatal("clé enregistrée ignorée")
+	}
+	c, err := New(nil)
+	if err != nil || c.APIKey != "perso" {
+		t.Fatalf("c = %+v err = %v", c, err)
+	}
+	t.Setenv("OPENSUBTITLES_API_KEY", "envkey")
+	if c, err := New(nil); err != nil || c.APIKey != "envkey" {
+		t.Fatalf("l'environnement doit gagner: %+v %v", c, err)
+	}
+	AppAPIKey = ""
+	t.Setenv("OPENSUBTITLES_API_KEY", "")
+	if !HasAPIKey() {
+		t.Fatal("clé enregistrée seule ignorée")
+	}
+}

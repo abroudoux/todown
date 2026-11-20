@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"embed"
+	"fmt"
 	"log"
 	"runtime"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/icons"
 
 	"github.com/abroudoux/todown/internal/client"
+	"github.com/abroudoux/todown/internal/migrate"
 	"github.com/abroudoux/todown/internal/version"
 )
 
@@ -46,6 +48,13 @@ func main() {
 		client.HostExe = exe
 	} else {
 		client.StartHost = func() error { return err }
+	}
+	// An older todown (CLI, launchd agents) is taken over once, before the
+	// host starts and before the onboarding reads the settings. When the old
+	// state cannot be moved, the host is not started: the app shows why.
+	if _, err := migrate.Run(log.Printf); err != nil {
+		log.Printf("migration: %v", err)
+		client.StartHost = func() error { return fmt.Errorf("migration de l'ancienne installation : %w", err) }
 	}
 
 	var app *application.App
