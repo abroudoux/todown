@@ -38,6 +38,7 @@
 //	POST /setup/films-dir {dir}     {"films_dir": …}
 //	POST /setup/opensubtitles {user, pass}  {"ok":true}
 //	POST /setup/opensubtitles/skip  {"ok":true}
+//	POST /setup/opensubtitles/apikey/clear  {"ok":true}
 //	POST /setup/opensubtitles/clear {"ok":true}: forgets the stored account
 //	POST /setup/engine {engine}     {"ok":true}: used from the host's next start
 //	POST /setup/finish              {"ok":true}
@@ -495,6 +496,7 @@ func (s *Server) routes(mux *http.ServeMux, workCtx context.Context) {
 	})
 	handle(mux, "POST /setup/opensubtitles/skip", func(struct{}) (any, error) { return okResp, setup.SkipOpenSubtitles() })
 	handle(mux, "POST /setup/opensubtitles/clear", func(struct{}) (any, error) { return okResp, setup.ClearOpenSubtitles() })
+	handle(mux, "POST /setup/opensubtitles/apikey/clear", func(struct{}) (any, error) { return okResp, setup.ClearAPIKey() })
 	handle(mux, "POST /setup/engine", func(in engineReq) (any, error) { return okResp, setup.SetEngine(in.Engine) })
 	handle(mux, "POST /setup/finish", func(struct{}) (any, error) { return okResp, setup.Finish() })
 }

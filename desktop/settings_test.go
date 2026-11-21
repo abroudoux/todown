@@ -181,3 +181,22 @@ func TestSettingsEnginePending(t *testing.T) {
 		t.Fatalf("note démarrage: %q", v.AutostartNote)
 	}
 }
+
+func TestSettingsPersonalAPIKey(t *testing.T) {
+	h := configured()
+	s, _ := newSettings(h)
+	if v, _ := s.Settings(context.Background()); v.APIKeyLabel != "" || v.CanClearAPIKey {
+		t.Fatalf("sans clé: %+v", v)
+	}
+	h.state.PersonalAPIKey = true
+	v, _ := s.Settings(context.Background())
+	if v.APIKeyLabel != "Clé API personnelle : utilisée" || !v.CanClearAPIKey || v.ClearAPIKeyText != "Effacer" {
+		t.Fatalf("avec clé: %+v", v)
+	}
+	if err := s.ClearAPIKey(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.Settings(context.Background()); v.CanClearAPIKey {
+		t.Fatalf("après effacement: %+v", v)
+	}
+}

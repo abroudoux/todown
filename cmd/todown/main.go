@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -309,7 +310,14 @@ func migrateFirst(args []string) bool {
 			logLine(format, a...)
 		}
 	}
-	res, err := migrate.Run(logf)
+	progress := func(msg string) {
+		if serve {
+			logLine("%s", msg)
+		} else {
+			fmt.Fprintln(os.Stderr, dimStyle.Render(msg))
+		}
+	}
+	res, err := migrate.Run(logf, progress)
 	if err != nil {
 		if serve {
 			logLine("erreur: migration: %v", err)
@@ -318,11 +326,20 @@ func migrateFirst(args []string) bool {
 		}
 		return false
 	}
-	if res.Migrated && !serve {
-		fmt.Printf("%s ancienne installation de todown reprise\n", okStyle.Render("✓"))
-		for _, w := range res.Warnings {
-			fmt.Fprintf(os.Stderr, "  %s %s\n", warnStyle.Render("!"), w)
-		}
+	// The host logs the warnings through logf.
+	if !serve {
+		reportMigration(os.Stderr, res)
 	}
 	return true
+}
+
+// reportMigration prints what the migration did and, each time there are
+// some, its warnings (on stderr: stdout may be JSON).
+func reportMigration(w io.Writer, res migrate.Result) {
+	if res.Migrated {
+		fmt.Fprintf(w, "%s ancienne installation de todown reprise\n", okStyle.Render("✓"))
+	}
+	for _, m := range res.Warnings {
+		fmt.Fprintf(w, "%s %s\n", warnStyle.Render("!"), m)
+	}
 }

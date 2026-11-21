@@ -209,16 +209,36 @@ $("ready-start").addEventListener("click", async () => {
 
 // --- Démarrage ---
 
+// While an older todown is being taken over (Go), the loading screen says
+// what is going on (« Arrêt de l'ancien suivi de todown… »).
+async function watchMigration(stop: { done: boolean }) {
+  while (!stop.done) {
+    try {
+      const m = await Setup.Migration();
+      if (!m.running) return;
+      if (!stop.done) $("loading-text").textContent = m.message;
+    } catch {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
 async function start() {
   show("loading");
   $("loading-error").hidden = true;
   $("loading-retry").hidden = true;
   $("loading-text").hidden = false;
+  const migration = { done: false };
+  watchMigration(migration);
   try {
     const s = await refresh();
+    migration.done = true;
+    $("loading-text").textContent = "Démarrage de todown…";
     if (s.done) enterMain();
     else show("tools");
   } catch (err) {
+    migration.done = true;
     $("loading-text").hidden = true;
     setError("loading-error", "Impossible de démarrer todown : " + message(err));
     $("loading-retry").hidden = false;

@@ -36,6 +36,7 @@ func TestMain(m *testing.M) {
 		if v := os.Getenv("TODOWN_TEST_HOST_VERSION"); v != "" {
 			version.Version = v
 		}
+		keyring.MockInit() // never the real keyring, in the host either
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		c := core.New(config.Load(), enginetest.New())
@@ -507,6 +508,9 @@ func TestSettingsCalls(t *testing.T) {
 		t.Fatalf("moteur = %q (%v)", st.Engine, err)
 	}
 	if err := c.ClearOpenSubtitles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ClearAPIKey(ctx); err != nil {
 		t.Fatal(err)
 	}
 	// No tool is published yet: the host says so.

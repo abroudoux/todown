@@ -6,7 +6,6 @@ package main
 import (
 	"context"
 	"embed"
-	"fmt"
 	"log"
 	"runtime"
 
@@ -49,16 +48,14 @@ func main() {
 	} else {
 		client.StartHost = func() error { return err }
 	}
-	// An older todown (CLI, launchd agents) is taken over once, before the
-	// host starts and before the onboarding reads the settings. When the old
-	// state cannot be moved, the host is not started: the app shows why.
-	if _, err := migrate.Run(log.Printf); err != nil {
-		log.Printf("migration: %v", err)
-		client.StartHost = func() error { return fmt.Errorf("migration de l'ancienne installation : %w", err) }
-	}
+	// An older todown (CLI, launchd agents) is taken over once, in the
+	// background, before the host is reached (onboarding included). When the
+	// old state cannot be moved, the host is not started: the app shows why.
+	mig := newMigration(migrate.Run)
+	mig.start()
 
 	var app *application.App
-	host := &sharedHost{}
+	host := &sharedHost{before: mig.wait}
 	pickDir := func(title, start string) (string, error) {
 		d := app.Dialog.OpenFile().
 			CanChooseFiles(false).
@@ -97,6 +94,8 @@ func main() {
 		},
 	})
 	setupService.autostart = app.Autostart
+	setupService.migration = mig
+	todownService.migration = mig
 
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "main",

@@ -24,6 +24,10 @@ type Config struct {
 	SetupDone bool   `json:"setup_done,omitempty"` // the first-launch onboarding was completed
 	Engine    string `json:"engine,omitempty"`     // EngineEmbedded (default when empty) or EngineTransmission
 
+	// TransmissionURL: RPC address of transmission-daemon, taken over from
+	// an older todown (TRANSMISSION_URL wins); empty = the local default.
+	TransmissionURL string `json:"transmission_url,omitempty"`
+
 	// OpenSubtitlesSkipped: the user chose « Passer » for the account.
 	OpenSubtitlesSkipped bool `json:"opensubtitles_skipped,omitempty"`
 }

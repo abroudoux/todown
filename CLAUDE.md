@@ -17,4 +17,6 @@ Téléchargeur de films : lien Letterboxd (film ou liste) → YTS → torrent �
 - Tests : `go test ./...` · formatage : `gofmt -l .` doit être vide · `go vet ./...`
 - Module racine sans cgo : `CGO_ENABLED=0 go test ./...` et `CGO_ENABLED=0 go build ./cmd/todown`.
 - App desktop (`desktop/`, cgo, Node de Homebrew) : `cd desktop && CGO_ENABLED=1 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk wails3 package` → `desktop/build/bin/todown.app` (todown dedans). Tests : `go test .` dans `desktop/`.
+- `TODOWN_MIGRATE=1` : force la migration de l'ancienne installation dans une version de dev (sinon une version `dev` ne migre jamais : elle déplacerait l'état du todown quotidien).
+- `TODOWN_NO_MIGRATE=1` : désactive la migration pour toute version, release comprise.
 - Ne pas installer par-dessus `~/.local/bin/todown` sans le dire : c'est le binaire utilisé au quotidien (construit depuis `~/dev/perso/torrent-downloader`).

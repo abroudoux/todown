@@ -44,6 +44,12 @@ type SettingsView struct {
 	CanEditAccount   bool   `json:"can_edit_account"`
 	CanDeleteAccount bool   `json:"can_delete_account"`
 
+	// Personal OpenSubtitles API key (taken over from an older todown).
+	APIKeyLabel     string `json:"api_key_label"` // « Clé API personnelle : utilisée », "" without one
+	APIKeyHint      string `json:"api_key_hint"`
+	CanClearAPIKey  bool   `json:"can_clear_api_key"`
+	ClearAPIKeyText string `json:"clear_api_key_text"`
+
 	Tools         []SettingsTool `json:"tools"`
 	ToolsMessage  string         `json:"tools_message"`
 	CanReinstall  bool           `json:"can_reinstall"`
@@ -124,6 +130,12 @@ func (s *Setup) settingsView(st setup.SetupState) SettingsView {
 	default:
 		v.StorageLabel = "Enregistré dans le trousseau du système."
 	}
+	if st.PersonalAPIKey {
+		v.APIKeyLabel = "Clé API personnelle : utilisée"
+		v.APIKeyHint = "Reprise de l'ancienne installation de todown. Efface-la pour utiliser la clé de l'app."
+		v.CanClearAPIKey = true
+		v.ClearAPIKeyText = "Effacer"
+	}
 	v.CanEditAccount = st.OpenSubtitlesStorage != "env"
 	v.CanDeleteAccount = configured && v.CanEditAccount
 
@@ -166,6 +178,19 @@ func (s *Setup) ClearOpenSubtitles(ctx context.Context) error {
 	}
 	return h.ClearOpenSubtitles(ctx)
 }
+
+// ClearAPIKey is « Effacer » of the personal API key.
+func (s *Setup) ClearAPIKey(ctx context.Context) error {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return err
+	}
+	return h.ClearAPIKey(ctx)
+}
+
+// Migration says what the migration of an older todown is doing (loading
+// screen) and what it could not take over.
+func (s *Setup) Migration() MigrationView { return s.migration.view() }
 
 // SetEngine chooses the download engine, used from the host's next start.
 func (s *Setup) SetEngine(ctx context.Context, engine string) error {

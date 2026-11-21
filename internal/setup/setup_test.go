@@ -134,6 +134,25 @@ func TestClearOpenSubtitles(t *testing.T) {
 	}
 }
 
+func TestPersonalAPIKey(t *testing.T) {
+	isolate(t)
+	if State().PersonalAPIKey {
+		t.Fatal("aucune clé attendue")
+	}
+	if err := secrets.SetAPIKey("perso"); err != nil {
+		t.Fatal(err)
+	}
+	if !State().PersonalAPIKey {
+		t.Fatal("clé personnelle non signalée")
+	}
+	if err := ClearAPIKey(); err != nil {
+		t.Fatal(err)
+	}
+	if State().PersonalAPIKey || secrets.APIKey() != "" {
+		t.Fatal("clé non effacée")
+	}
+}
+
 // Without a keyring the account lives in a file; the keyring error left by
 // ClearOpenSubtitles once the file is gone is not a failure.
 func TestClearOpenSubtitlesWithoutKeyring(t *testing.T) {

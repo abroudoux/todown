@@ -1,5 +1,5 @@
 // Package secrets stores the OpenSubtitles account (and an optional personal
-// API key) in the OS keyring (Keychain, Credential Manager, Secret Service),
+// API key) and the Transmission login in the OS keyring (Keychain, Credential Manager, Secret Service),
 // falling back to a 0600 JSON file in the config directory when no keyring is
 // usable.
 package secrets
@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/abroudoux/todown/internal/paths"
 	"github.com/zalando/go-keyring"
@@ -19,11 +20,14 @@ const (
 	userKey  = "opensubtitles-user"
 	passKey  = "opensubtitles-pass"
 	apiKey   = "opensubtitles-apikey"
+	trUser   = "transmission-user"
+	trPass   = "transmission-pass"
 	fileName = "secrets.json"
 )
 
 // Seams so tests can simulate partial keyring failures.
 var (
+	kGet    = keyring.Get
 	kSet    = keyring.Set
 	kDelete = keyring.Delete
 )
@@ -121,7 +125,7 @@ func ClearOpenSubtitles() error {
 // migrated from an older todown), or "" if none. It overrides the app's own
 // key, not the OPENSUBTITLES_API_KEY environment variable.
 func APIKey() string {
-	k, err := keyring.Get(service, apiKey)
+	k, err := kGet(service, apiKey)
 	if err == nil && k != "" {
 		return k
 	}
@@ -132,8 +136,34 @@ func APIKey() string {
 	return d.APIKey
 }
 
+// hasKey caches HasAPIKey (asked at every status) per secrets file, so the
+// keyring is not read each time; Set/ClearAPIKey invalidate it.
+var hasKey struct {
+	sync.Mutex
+	path  string
+	known bool
+	value bool
+}
+
+// HasAPIKey reports whether a personal API key is stored (cached).
+func HasAPIKey() bool {
+	hasKey.Lock()
+	defer hasKey.Unlock()
+	if !hasKey.known || hasKey.path != filePath() {
+		hasKey.path, hasKey.known, hasKey.value = filePath(), true, APIKey() != ""
+	}
+	return hasKey.value
+}
+
+func forgetHasKey() {
+	hasKey.Lock()
+	hasKey.known = false
+	hasKey.Unlock()
+}
+
 // SetAPIKey stores the personal API key.
 func SetAPIKey(key string) error {
+	defer forgetHasKey()
 	if err := kSet(service, apiKey, key); err == nil {
 		_ = updateFile(func(d *fileData) { d.APIKey = "" })
 		return nil
@@ -143,6 +173,7 @@ func SetAPIKey(key string) error {
 
 // ClearAPIKey removes the personal API key from the keyring and the file.
 func ClearAPIKey() error {
+	defer forgetHasKey()
 	var kerr error
 	if err := kDelete(service, apiKey); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		kerr = err
@@ -153,10 +184,40 @@ func ClearAPIKey() error {
 	return kerr
 }
 
+// Transmission returns the stored login of transmission-daemon (taken over
+// from an older todown), or empty strings.
+func Transmission() (user, pass string) {
+	u, err := kGet(service, trUser)
+	if err == nil && u != "" {
+		p, _ := kGet(service, trPass)
+		return u, p
+	}
+	d, ferr := readData()
+	if ferr != nil {
+		return "", ""
+	}
+	return d.TrUser, d.TrPass
+}
+
+// SetTransmission stores the login of transmission-daemon.
+func SetTransmission(user, pass string) error {
+	if err := kSet(service, trUser, user); err == nil {
+		if err := kSet(service, trPass, pass); err == nil {
+			_ = updateFile(func(d *fileData) { d.TrUser, d.TrPass = "", "" })
+			return nil
+		}
+		_ = kDelete(service, trUser)
+		_ = kDelete(service, trPass)
+	}
+	return updateFile(func(d *fileData) { d.TrUser, d.TrPass = user, pass })
+}
+
 type fileData struct {
 	User   string `json:"opensubtitles_user"`
 	Pass   string `json:"opensubtitles_pass"`
 	APIKey string `json:"opensubtitles_api_key,omitempty"`
+	TrUser string `json:"transmission_user,omitempty"`
+	TrPass string `json:"transmission_pass,omitempty"`
 }
 
 func readFile() (string, string, error) {

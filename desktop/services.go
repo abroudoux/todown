@@ -31,6 +31,7 @@ type setupHost interface {
 	SkipOpenSubtitles(ctx context.Context) error
 	FinishSetup(ctx context.Context) error
 	ClearOpenSubtitles(ctx context.Context) error
+	ClearAPIKey(ctx context.Context) error
 	SetEngine(ctx context.Context, engine string) error
 	ReinstallTools(ctx context.Context, progress func(tool string, done, total int64)) error
 	// Status tells the engine the host runs (settings).
@@ -49,6 +50,8 @@ type Setup struct {
 	// available).
 	autostart autostarter
 	home      string
+	// migration of an older todown, shown while loading.
+	migration *migration
 
 	mu   sync.Mutex
 	host setupHost

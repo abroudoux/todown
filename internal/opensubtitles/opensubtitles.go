@@ -60,7 +60,10 @@ var AppAPIKey string
 
 // HasAPIKey reports whether an API key is available (environment, the
 // user's stored key or the app's own), without reading the stored account.
-func HasAPIKey() bool { return apiKey() != "" }
+// The stored key is cached by secrets.HasAPIKey (no keyring read per call).
+func HasAPIKey() bool {
+	return os.Getenv("OPENSUBTITLES_API_KEY") != "" || AppAPIKey != "" || secrets.HasAPIKey()
+}
 
 // apiKey is the API key to use: OPENSUBTITLES_API_KEY, else the personal key
 // stored with the secrets (migrated from an older todown), else AppAPIKey.

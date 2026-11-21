@@ -15,6 +15,7 @@ import (
 	"github.com/abroudoux/todown/internal/core"
 	"github.com/abroudoux/todown/internal/engine"
 	"github.com/abroudoux/todown/internal/paths"
+	"github.com/abroudoux/todown/internal/secrets"
 	"github.com/abroudoux/todown/internal/transmission"
 )
 
@@ -56,14 +57,28 @@ func ensureEngine() error {
 }
 
 func newTransmission(timeout time.Duration) *transmission.Client {
-	rpcURL := os.Getenv("TRANSMISSION_URL")
-	if rpcURL == "" {
-		rpcURL = transmission.DefaultURL
-	}
-	tr := transmission.New(&http.Client{Timeout: timeout}, rpcURL)
-	tr.User = os.Getenv("TRANSMISSION_USER")
-	tr.Password = os.Getenv("TRANSMISSION_PASS")
+	url, user, pass := transmissionSettings()
+	tr := transmission.New(&http.Client{Timeout: timeout}, url)
+	tr.User, tr.Password = user, pass
 	return tr
+}
+
+// transmissionSettings: address and login of transmission-daemon. The
+// environment wins, then what was taken over from an older todown (config
+// and secrets), then the local default.
+func transmissionSettings() (url, user, pass string) {
+	url = os.Getenv("TRANSMISSION_URL")
+	if url == "" {
+		url = config.Load().TransmissionURL
+	}
+	if url == "" {
+		url = transmission.DefaultURL
+	}
+	user, pass = os.Getenv("TRANSMISSION_USER"), os.Getenv("TRANSMISSION_PASS")
+	if user == "" && pass == "" {
+		user, pass = secrets.Transmission()
+	}
+	return url, user, pass
 }
 
 // transmissionEngine connects to transmission-daemon. If it does not answer

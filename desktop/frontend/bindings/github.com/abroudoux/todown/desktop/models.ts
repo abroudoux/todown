@@ -91,6 +91,13 @@ export interface MainView {
     "texts": Texts;
 
     /**
+     * Notices: what the migration of an older todown could not take over
+     * (repeated at each launch until fixed); NoticeClose hides one.
+     */
+    "notices": string[] | null;
+    "notice_close": string;
+
+    /**
      * Texts that depend on the platform.
      * tooltip of +
      */
@@ -118,6 +125,23 @@ export interface MainView {
     "missing_count": number;
     "missing_help": string;
     "missing": MissingView;
+}
+
+/**
+ * MigrationView is what the window shows of the migration.
+ */
+export interface MigrationView {
+    "running": boolean;
+
+    /**
+     * « Arrêt de l'ancien suivi de todown… » while waiting
+     */
+    "message": string;
+
+    /**
+     * what was not taken over, and what to do
+     */
+    "warnings": string[] | null;
 }
 
 /**
@@ -321,6 +345,15 @@ export interface SettingsView {
     "storage_label": string;
     "can_edit_account": boolean;
     "can_delete_account": boolean;
+
+    /**
+     * Personal OpenSubtitles API key (taken over from an older todown).
+     * « Clé API personnelle : utilisée », "" without one
+     */
+    "api_key_label": string;
+    "api_key_hint": string;
+    "can_clear_api_key": boolean;
+    "clear_api_key_text": string;
     "tools": SettingsTool[] | null;
     "tools_message": string;
     "can_reinstall": boolean;

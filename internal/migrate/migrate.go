@@ -24,6 +24,7 @@ import (
 	"github.com/abroudoux/todown/internal/jobs"
 	"github.com/abroudoux/todown/internal/paths"
 	"github.com/abroudoux/todown/internal/secrets"
+	"github.com/abroudoux/todown/internal/version"
 )
 
 // markerName, in the new state folder, says the migration was done.
@@ -38,11 +39,15 @@ const (
 
 // ErrLegacyRunning: the watcher of the older todown still runs on the old
 // state folder; nothing was changed.
-var ErrLegacyRunning = errors.New("l'ancien todown (todown __watch) tourne encore sur l'ancien dossier : arrête-le, puis relance")
+var ErrLegacyRunning = errors.New(`l'ancien todown (todown __watch) tourne encore sur l'ancien dossier : attends la fin de la conversion en cours, ou arrête-le avec : pkill -f "todown __watch", puis relance todown`)
+
+// StoppingMessage is shown while waiting for the old watcher to stop.
+const StoppingMessage = "Arrêt de l'ancien suivi de todown…"
 
 // Result says what was taken over. It never holds a secret.
 type Result struct {
 	Migrated    bool     // an older installation was taken over
+	Skipped     string   // why the migration did not run at all (dev build, TODOWN_NO_MIGRATE)
 	FilmsDir    string   // films folder kept
 	Engine      string   // EngineTransmission when switched to it
 	Account     bool     // OpenSubtitles account stored
@@ -59,22 +64,53 @@ type Options struct {
 	Remove    func(path string) error    // os.Remove
 	LockWait  time.Duration              // how long to wait for the old watcher to stop
 	Logf      func(format string, args ...any)
+	Progress  func(message string) // what is going on, for the user (may be nil)
+	Version   string               // version of this build (version.Version)
 }
+
+// launchd gives a stopping agent ExitTimeOut (20 s) before killing it.
+const defaultLockWait = 25 * time.Second
 
 // Run migrates an older installation, once. It is a no-op when there is
 // nothing to migrate (fresh install, Windows, Linux without old state).
+// Development builds never migrate (they would move the state of the
+// developer's daily todown) unless TODOWN_MIGRATE=1; TODOWN_NO_MIGRATE=1
+// turns the migration off for any build.
 // An error means nothing was taken over and the new state folder must not be
-// created yet (the caller should stop).
-func Run(logf func(format string, args ...any)) (Result, error) {
-	return run(Options{
+// created yet (the caller should stop). progress may be nil.
+func Run(logf func(format string, args ...any), progress func(message string)) (Result, error) {
+	return gated(Options{
 		GOOS: runtime.GOOS,
 		Launchctl: func(args ...string) error {
 			return exec.Command("launchctl", args...).Run()
 		},
 		Remove:   os.Remove,
-		LockWait: 15 * time.Second,
+		LockWait: defaultLockWait,
 		Logf:     logf,
+		Progress: progress,
+		Version:  version.Version,
 	})
+}
+
+// SkipReason says why this build must not migrate ("" when it may).
+func SkipReason(v string) string {
+	if os.Getenv("TODOWN_NO_MIGRATE") == "1" {
+		return "migration désactivée (TODOWN_NO_MIGRATE=1)"
+	}
+	if version.IsDev(v) && os.Getenv("TODOWN_MIGRATE") != "1" {
+		return "version de développement : pas de migration (TODOWN_MIGRATE=1 pour la forcer)"
+	}
+	return ""
+}
+
+func gated(o Options) (Result, error) {
+	if why := SkipReason(o.Version); why != "" {
+		if o.Logf != nil {
+			o.Logf("migration: %s", why)
+		}
+		return Result{Skipped: why}, nil
+	}
+	return run(o)
 }
 
 func exists(p string) bool {
@@ -85,6 +121,9 @@ func exists(p string) bool {
 func run(o Options) (Result, error) {
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
+	}
+	if o.Progress == nil {
+		o.Progress = func(string) {}
 	}
 	var res Result
 	state := paths.StateDir()
@@ -116,19 +155,6 @@ func run(o Options) (Result, error) {
 	if !legacyState && len(agents) == 0 {
 		return res, writeMarker(state, marker)
 	}
-	// A new state folder may already exist without data: made by an app or
-	// a command that ran while the migration could not (old watcher still
-	// running). It is set aside; one with data is kept, and so is the old one.
-	emptyState := false
-	if !same && legacyState && exists(state) {
-		if hasData(state) || busy(state) {
-			res.Warnings = append(res.Warnings, fmt.Sprintf(
-				"ancien dossier %s conservé : le nouveau dossier %s existe déjà", legacy, state))
-			o.Logf("migration: %s", res.Warnings[0])
-			return res, nil
-		}
-		emptyState = true
-	}
 
 	// What the old agent knew, read before it is removed.
 	env := map[string]string{}
@@ -137,11 +163,33 @@ func run(o Options) (Result, error) {
 			env = a.env
 		}
 	}
+	// The old agent used its own state folder: not taken over, and the old
+	// agents are left running on it. Repeated at each launch.
+	if d := env["TODOWN_STATE_DIR"]; d != "" && filepath.Clean(d) != filepath.Clean(state) {
+		res.Warnings = append(res.Warnings, fmt.Sprintf(
+			"L'ancien agent launchd de todown utilise son propre dossier (TODOWN_STATE_DIR=%s) : rien n'a été repris et l'ancien agent est laissé en place. Pour basculer : arrête-le (todown uninstall avec l'ancien todown), copie ce dossier vers %s, puis relance.", d, state))
+		o.Logf("migration: %s", res.Warnings[0])
+		return res, nil
+	}
+
+	// A new state folder may already exist without data: made by an app or
+	// a command that ran while the migration could not (old watcher still
+	// running). It is set aside; one with data is kept, and so is the old
+	// one: the user is told at each launch.
+	emptyState := false
+	if !same && legacyState && exists(state) {
+		if hasData(state) || busy(state) {
+			res.Warnings = append(res.Warnings, ConflictWarning(legacy, state))
+			o.Logf("migration: %s", res.Warnings[0])
+			return res, nil
+		}
+		emptyState = true
+	}
 
 	// Stop the old agents (the plists stay until the state has moved), then
 	// wait for a running watcher to let go of the old folder.
 	stopped := stopAgents(o, agents)
-	if legacyState && !same && !waitLegacyIdle(legacy, o.LockWait) {
+	if legacyState && !same && !waitLegacyIdle(legacy, o.LockWait, o.Progress) {
 		restoreAgents(o, stopped)
 		return res, ErrLegacyRunning
 	}
@@ -178,11 +226,7 @@ func run(o Options) (Result, error) {
 
 	takeConfig(o, &res)
 	takeCredentials(o, &res, env)
-	for _, k := range []string{"TRANSMISSION_URL", "TRANSMISSION_USER", "TRANSMISSION_PASS"} {
-		if env[k] != "" {
-			res.Warnings = append(res.Warnings, k+" de l'ancien agent launchd non repris : définis-le dans l'environnement si ton Transmission n'est pas celui par défaut")
-		}
-	}
+	takeTransmission(o, &res, env)
 	removeAgents(o, &res, agents)
 
 	if err := writeMarker(state, marker); err != nil {
@@ -219,6 +263,44 @@ func busy(dir string) bool {
 		l.Unlock()
 	}
 	return false
+}
+
+// ConflictWarning tells the user that the old installation was left alone
+// because the new state folder already holds data, and what to do.
+func ConflictWarning(legacy, state string) string {
+	return fmt.Sprintf("Une ancienne installation de todown existe encore dans %s, mais le nouveau dossier %s contient déjà des données : rien n'a été repris. "+
+		"Pour reprendre l'ancienne, quitte todown, déplace ou supprime %s, puis relance todown. "+
+		"Pour garder la nouvelle, supprime %s (et les anciens agents launchd com.todown.watcher et com.todown.lists sur macOS).",
+		legacy, state, state, legacy)
+}
+
+// takeTransmission keeps the address and login of transmission-daemon set in
+// the old agent: the address in the config, the login with the secrets
+// (unless already set). The environment still wins over both.
+func takeTransmission(o Options, res *Result, env map[string]string) {
+	if u := env["TRANSMISSION_URL"]; u != "" {
+		c := config.Load()
+		if c.TransmissionURL == "" {
+			c.TransmissionURL = u
+			if err := config.Save(c); err != nil {
+				res.Warnings = append(res.Warnings, "adresse de Transmission non enregistrée : "+err.Error())
+			} else {
+				o.Logf("migration: adresse de Transmission reprise")
+			}
+		}
+	}
+	user, pass := env["TRANSMISSION_USER"], env["TRANSMISSION_PASS"]
+	if user == "" && pass == "" {
+		return
+	}
+	if u, p := secrets.Transmission(); u != "" || p != "" {
+		return
+	}
+	if err := secrets.SetTransmission(user, pass); err != nil {
+		res.Warnings = append(res.Warnings, "identifiants de Transmission non enregistrés : "+err.Error())
+		return
+	}
+	o.Logf("migration: identifiants de Transmission enregistrés")
 }
 
 func writeMarker(state, marker string) error {
@@ -360,16 +442,19 @@ func removeAgents(o Options, res *Result, agents []agent) {
 }
 
 // waitLegacyIdle waits until no old watcher holds its lock in dir.
-func waitLegacyIdle(dir string, wait time.Duration) bool {
+func waitLegacyIdle(dir string, wait time.Duration, progress func(string)) bool {
 	l := flock.New(filepath.Join(dir, "watcher.lock"))
 	deadline := time.Now().Add(wait)
-	for {
+	for told := false; ; told = true {
 		if ok, err := l.TryLock(); err == nil && ok {
 			l.Unlock()
 			return true
 		}
 		if time.Now().After(deadline) {
 			return false
+		}
+		if !told {
+			progress(StoppingMessage)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}

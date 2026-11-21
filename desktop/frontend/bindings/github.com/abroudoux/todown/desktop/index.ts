@@ -19,6 +19,7 @@ export type {
     ListLocation,
     ListPreview,
     MainView,
+    MigrationView,
     MissingFilm,
     MissingGroup,
     MissingView,

@@ -24,6 +24,13 @@ export function ChooseFilmsDir(): $CancellablePromise<string> {
 }
 
 /**
+ * ClearAPIKey is « Effacer » of the personal API key.
+ */
+export function ClearAPIKey(): $CancellablePromise<void> {
+    return $Call.ByID(4012109155);
+}
+
+/**
  * ClearOpenSubtitles is « Supprimer le compte ».
  */
 export function ClearOpenSubtitles(): $CancellablePromise<void> {
@@ -44,6 +51,14 @@ export function Finish(): $CancellablePromise<void> {
  */
 export function InstallMissing(): $CancellablePromise<void> {
     return $Call.ByID(658960742);
+}
+
+/**
+ * Migration says what the migration of an older todown is doing (loading
+ * screen) and what it could not take over.
+ */
+export function Migration(): $CancellablePromise<$models.MigrationView> {
+    return $Call.ByID(2209482053);
 }
 
 /**

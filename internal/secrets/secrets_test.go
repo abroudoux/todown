@@ -227,3 +227,65 @@ func TestAPIKeyFileFallbackKeepsAccount(t *testing.T) {
 		t.Fatalf("fichier: %v %v", fi, err)
 	}
 }
+
+func TestHasAPIKeyIsCached(t *testing.T) {
+	isolate(t)
+	keyring.MockInit()
+	gets := 0
+	orig := kGet
+	t.Cleanup(func() { kGet = orig })
+	kGet = func(svc, k string) (string, error) {
+		if k == apiKey {
+			gets++
+		}
+		return orig(svc, k)
+	}
+	forgetHasKey()
+	for i := 0; i < 5; i++ {
+		if HasAPIKey() {
+			t.Fatal("aucune clé attendue")
+		}
+	}
+	if gets != 1 {
+		t.Fatalf("trousseau lu %d fois, 1 attendu", gets)
+	}
+	if err := SetAPIKey("k"); err != nil {
+		t.Fatal(err)
+	}
+	if !HasAPIKey() {
+		t.Fatal("cache non invalidé par SetAPIKey")
+	}
+	if err := ClearAPIKey(); err != nil {
+		t.Fatal(err)
+	}
+	if HasAPIKey() {
+		t.Fatal("cache non invalidé par ClearAPIKey")
+	}
+}
+
+func TestTransmissionLogin(t *testing.T) {
+	isolate(t)
+	keyring.MockInit()
+	if u, p := Transmission(); u != "" || p != "" {
+		t.Fatalf("vide attendu: %q %q", u, p)
+	}
+	if err := SetTransmission("tu", "tp"); err != nil {
+		t.Fatal(err)
+	}
+	if u, p := Transmission(); u != "tu" || p != "tp" {
+		t.Fatalf("got %q %q", u, p)
+	}
+
+	isolate(t)
+	keyring.MockInitWithError(errors.New("no dbus"))
+	SetOpenSubtitles("bob", "pw")
+	if err := SetTransmission("tu", "tp"); err != nil {
+		t.Fatal(err)
+	}
+	if u, p := Transmission(); u != "tu" || p != "tp" {
+		t.Fatalf("fichier: %q %q", u, p)
+	}
+	if u, _, _ := OpenSubtitles(); u != "bob" {
+		t.Fatalf("compte perdu: %q", u)
+	}
+}

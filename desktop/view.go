@@ -81,6 +81,11 @@ type MainView struct {
 
 	Texts Texts `json:"texts"`
 
+	// Notices: what the migration of an older todown could not take over
+	// (repeated at each launch until fixed); NoticeClose hides one.
+	Notices     []string `json:"notices"`
+	NoticeClose string   `json:"notice_close"`
+
 	// Texts that depend on the platform.
 	AddHelp     string `json:"add_help"`     // tooltip of +
 	AddHint     string `json:"add_hint"`     // under the link field
@@ -158,17 +163,19 @@ func revealLabel() string {
 
 func mainView(s core.APIStatus, m core.APIMissingReport) MainView {
 	v := MainView{
-		Rows:       []Row{},
-		EmptyTitle: "Aucun téléchargement",
-		EmptyText:  "Clique sur + (" + shortcut("N") + ") ou glisse un lien Letterboxd ici : un film, ou une liste à suivre.",
-		AllAction:  s.AllAction,
-		AllEnabled: s.AllAction != "",
-		Down:       formatRate(s.Down),
-		Up:         formatRate(s.Up),
-		EngineOK:   s.Transmission,
-		OutDir:     s.OutDir,
-		Missing:    missingView(m),
-		Texts:      texts,
+		Notices:     []string{},
+		NoticeClose: "Fermer",
+		Rows:        []Row{},
+		EmptyTitle:  "Aucun téléchargement",
+		EmptyText:   "Clique sur + (" + shortcut("N") + ") ou glisse un lien Letterboxd ici : un film, ou une liste à suivre.",
+		AllAction:   s.AllAction,
+		AllEnabled:  s.AllAction != "",
+		Down:        formatRate(s.Down),
+		Up:          formatRate(s.Up),
+		EngineOK:    s.Transmission,
+		OutDir:      s.OutDir,
+		Missing:     missingView(m),
+		Texts:       texts,
 
 		AddHelp:       "Ajouter un film ou une liste depuis un lien Letterboxd (" + shortcut("N") + ")",
 		AddHint:       "Colle (" + shortcut("V") + ") le lien d'un film, d'une liste ou d'une watchlist Letterboxd. Tu peux aussi glisser un lien sur la fenêtre.",

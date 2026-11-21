@@ -40,7 +40,7 @@ func fakeHome(t *testing.T) string {
 	// A new state folder distinct from the legacy one on every OS.
 	t.Setenv("TODOWN_STATE_DIR", filepath.Join(home, "newconfig", "todown", "state"))
 	for _, k := range []string{"OPENSUBTITLES_API_KEY", "OPENSUBTITLES_USERNAME", "OPENSUBTITLES_PASSWORD",
-		"TRANSMISSION_URL", "TRANSMISSION_USER", "TRANSMISSION_PASS"} {
+		"TRANSMISSION_URL", "TRANSMISSION_USER", "TRANSMISSION_PASS", "TODOWN_MIGRATE", "TODOWN_NO_MIGRATE"} {
 		t.Setenv(k, "")
 	}
 	keyring.MockInit()
@@ -440,8 +440,15 @@ func TestLegacyWatcherStillRunning(t *testing.T) {
 	}
 	f := &fakeLaunchctl{}
 	var logs []string
-	if _, err := run(options(f, &logs)); !errors.Is(err, ErrLegacyRunning) {
+	var told []string
+	o := options(f, &logs)
+	o.Progress = func(m string) { told = append(told, m) }
+	_, err := run(o)
+	if !errors.Is(err, ErrLegacyRunning) || !strings.Contains(err.Error(), `pkill -f "todown __watch"`) {
 		t.Fatalf("err = %v", err)
+	}
+	if len(told) != 1 || told[0] != StoppingMessage {
+		t.Fatalf("progression = %v", told)
 	}
 	if _, err := os.Stat(paths.StateDir()); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("nouveau dossier d'état créé: %v", err)
@@ -515,11 +522,12 @@ func TestBothStateFoldersExist(t *testing.T) {
 	}
 }
 
-func TestCustomTransmissionSettingsWarned(t *testing.T) {
+func TestTransmissionSettingsTaken(t *testing.T) {
 	home := fakeHome(t)
-	legacyInstall(t, home, finishedJobs)
+	legacyInstall(t, home, unfinishedJobs)
 	write(t, plistAt(home, "com.todown.watcher"), legacyPlist(home, "__watch", map[string]string{
 		"TRANSMISSION_URL":  "http://nas:9091/transmission/rpc",
+		"TRANSMISSION_USER": "tr-user",
 		"TRANSMISSION_PASS": testPass,
 	}))
 	var logs []string
@@ -527,11 +535,104 @@ func TestCustomTransmissionSettingsWarned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := strings.Join(res.Warnings, " ")
-	if !strings.Contains(w, "TRANSMISSION_URL") || !strings.Contains(w, "TRANSMISSION_PASS") {
-		t.Fatalf("warnings = %q", w)
+	c := config.Load()
+	if c.TransmissionURL != "http://nas:9091/transmission/rpc" || c.EngineName() != config.EngineTransmission {
+		t.Fatalf("config = %+v", c)
+	}
+	if u, p := secrets.Transmission(); u != "tr-user" || p != testPass {
+		t.Fatalf("identifiants Transmission = %q %q", u, p)
 	}
 	assertNoSecret(t, home, logs, res)
+}
+
+func TestCustomLegacyStateDirIsLeftAlone(t *testing.T) {
+	home := fakeHome(t)
+	custom := filepath.Join(home, "ailleurs")
+	write(t, filepath.Join(custom, "jobs.json"), unfinishedJobs)
+	write(t, plistAt(home, "com.todown.watcher"), legacyPlist(home, "__watch", map[string]string{
+		"TODOWN_STATE_DIR":       custom,
+		"OPENSUBTITLES_USERNAME": testUser,
+		"OPENSUBTITLES_PASSWORD": testPass,
+	}))
+	f := &fakeLaunchctl{}
+	var logs []string
+	for i := 0; i < 2; i++ { // repeated at each launch
+		res, err := run(options(f, &logs))
+		if err != nil || res.Migrated || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "TODOWN_STATE_DIR="+custom) {
+			t.Fatalf("res = %+v err = %v", res, err)
+		}
+	}
+	if len(f.calls) != 0 || len(f.removed) != 0 {
+		t.Fatalf("agents touchés: %v %v", f.calls, f.removed)
+	}
+	if _, err := os.Stat(plistAt(home, "com.todown.watcher")); err != nil {
+		t.Fatalf("agent retiré: %v", err)
+	}
+	if secrets.HasOpenSubtitles() {
+		t.Fatal("compte repris")
+	}
+}
+
+func TestDevBuildsDoNotMigrate(t *testing.T) {
+	cases := []struct {
+		name, version, migrate, noMigrate string
+		want                              bool
+	}{
+		{"dev", "dev", "", "", false},
+		{"vide", "", "", "", false},
+		{"dev forcé", "dev", "1", "", true},
+		{"release", "1.2.0", "", "", true},
+		{"release refusée", "1.2.0", "", "1", false},
+		{"dev forcé mais refusé", "dev", "1", "1", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			home := fakeHome(t)
+			t.Setenv("TODOWN_MIGRATE", c.migrate)
+			t.Setenv("TODOWN_NO_MIGRATE", c.noMigrate)
+			legacyInstall(t, home, unfinishedJobs)
+			f := &fakeLaunchctl{}
+			var logs []string
+			o := options(f, &logs)
+			o.Version = c.version
+			res, err := gated(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Migrated != c.want || (res.Skipped == "") != c.want {
+				t.Fatalf("res = %+v", res)
+			}
+			_, legacyErr := os.Stat(paths.LegacyStateDir())
+			if !c.want {
+				if legacyErr != nil || len(f.calls) != 0 || len(f.removed) != 0 {
+					t.Fatalf("ancienne installation touchée: %v %v %v", legacyErr, f.calls, f.removed)
+				}
+				if _, err := os.Stat(paths.StateDir()); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("nouveau dossier créé: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestConflictWarningSaysWhatToDo(t *testing.T) {
+	home := fakeHome(t)
+	legacyInstall(t, home, unfinishedJobs)
+	write(t, filepath.Join(paths.StateDir(), "jobs.json"), "[]")
+	var logs []string
+	for i := 0; i < 2; i++ { // repeated at each launch: no marker
+		res, err := run(options(&fakeLaunchctl{}, &logs))
+		if err != nil || len(res.Warnings) != 1 {
+			t.Fatalf("res = %+v err = %v", res, err)
+		}
+		w := res.Warnings[0]
+		for _, want := range []string{"Une ancienne installation de todown existe encore dans " + paths.LegacyStateDir(),
+			"rien n'a été repris", "déplace ou supprime " + paths.StateDir()} {
+			if !strings.Contains(w, want) {
+				t.Fatalf("avertissement %q sans %q", w, want)
+			}
+		}
+	}
 }
 
 func TestEmptyNewStateFolderIsReplaced(t *testing.T) {

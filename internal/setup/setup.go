@@ -45,6 +45,9 @@ type SetupState struct {
 	// OpenSubtitlesStorage is where the account is (or would be) kept:
 	// "keyring", "file" (no usable keyring) or "env" (environment variables).
 	OpenSubtitlesStorage string `json:"opensubtitles_storage"`
+	// PersonalAPIKey: a personal OpenSubtitles API key is stored (taken over
+	// from an older todown); it is used instead of the app's own key.
+	PersonalAPIKey bool `json:"personal_api_key,omitempty"`
 	// Engine is the configured download engine: "embedded" or "transmission".
 	Engine string `json:"engine"`
 	Done   bool   `json:"done"`
@@ -67,6 +70,7 @@ func State() SetupState {
 		DefaultFilmsDir: DefaultFilmsDir(),
 		Engine:          c.EngineName(),
 		Done:            c.SetupDone,
+		PersonalAPIKey:  secrets.HasAPIKey(),
 	}
 	if u := os.Getenv("OPENSUBTITLES_USERNAME"); u != "" {
 		s.OpenSubtitlesUser, s.OpenSubtitlesStorage = u, "env"
@@ -214,6 +218,10 @@ func ClearOpenSubtitles() error {
 	}
 	return err
 }
+
+// ClearAPIKey forgets the personal OpenSubtitles API key (settings
+// « Effacer »): the app's own key is used again.
+func ClearAPIKey() error { return secrets.ClearAPIKey() }
 
 func setSkipped(on bool) error {
 	c := config.Load()

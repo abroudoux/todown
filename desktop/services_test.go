@@ -93,6 +93,13 @@ func (f *fakeHost) ClearOpenSubtitles(context.Context) error {
 	return nil
 }
 
+func (f *fakeHost) ClearAPIKey(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.state.PersonalAPIKey = false
+	return nil
+}
+
 func (f *fakeHost) SetEngine(_ context.Context, engine string) error {
 	if engine != "embedded" && engine != "transmission" {
 		return errors.New("moteur inconnu : " + engine)

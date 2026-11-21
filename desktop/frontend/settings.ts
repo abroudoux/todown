@@ -52,6 +52,11 @@ function render() {
   $("account").textContent = v.account;
   $("account-storage").textContent = v.storage_label;
   $("account-delete").hidden = !v.can_delete_account;
+  $("apikey-line").hidden = !v.can_clear_api_key;
+  $("apikey-hint").hidden = !v.can_clear_api_key;
+  $("apikey").textContent = v.api_key_label;
+  $("apikey-hint").textContent = v.api_key_hint;
+  $("apikey-clear").textContent = v.clear_api_key_text;
   $("account-form").hidden = !v.can_edit_account;
   $("account-hint").textContent = v.account_hint;
   const user = $<HTMLInputElement>("account-user");
@@ -160,6 +165,16 @@ $("delete-account").addEventListener("close", async () => {
   try {
     await Setup.ClearOpenSubtitles();
     $<HTMLInputElement>("account-user").value = "";
+  } catch (err) {
+    setText("account-error", message(err));
+  }
+  await refresh();
+});
+
+$("apikey-clear").addEventListener("click", async () => {
+  setText("account-error", "");
+  try {
+    await Setup.ClearAPIKey();
   } catch (err) {
     setText("account-error", message(err));
   }

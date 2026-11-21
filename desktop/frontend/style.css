@@ -181,6 +181,15 @@ input:focus {
   border-radius: 8px;
   padding: 8px 12px;
 }
+.notices { display: flex; flex-direction: column; gap: 6px; padding: 0 12px; }
+.notices:empty { display: none; }
+.notice.banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+.notice.banner span { flex: 1; }
 .notice.ok {
   background: #eef8f0;
   border-color: #b8e0c2;

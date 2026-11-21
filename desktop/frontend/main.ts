@@ -307,7 +307,34 @@ function renderChrome() {
   dot.title = v.engine_help;
   $("link-hint").textContent = v.add_hint;
 
+  renderNotices();
   renderMissing();
+}
+
+// Notices of the migration (from Go, repeated at each launch): « Fermer »
+// hides one until the app is opened again.
+const closedNotices = new Set<string>();
+function renderNotices() {
+  const box = $("notices");
+  box.replaceChildren();
+  for (const text of view?.notices ?? []) {
+    if (closedNotices.has(text)) continue;
+    const p = document.createElement("div");
+    p.className = "notice banner";
+    p.setAttribute("role", "status");
+    const span = document.createElement("span");
+    span.textContent = text;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "btn";
+    close.textContent = view!.notice_close;
+    close.addEventListener("click", () => {
+      closedNotices.add(text);
+      renderNotices();
+    });
+    p.append(span, close);
+    box.append(p);
+  }
 }
 
 $("all").addEventListener("click", () => {

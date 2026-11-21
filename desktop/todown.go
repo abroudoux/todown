@@ -48,6 +48,8 @@ type Todown struct {
 	home   string
 	// showSettings opens the settings window.
 	showSettings func()
+	// migration: its warnings go to the window.
+	migration *migration
 	// switching: an engine switch (host restart) is under way.
 	switching sync.Mutex
 }
@@ -83,7 +85,9 @@ func (s *Todown) Status(ctx context.Context) (MainView, error) {
 	if err != nil {
 		return MainView{}, err
 	}
-	return mainView(st, m), nil
+	v := mainView(st, m)
+	v.Notices = s.migration.view().Warnings
+	return v, nil
 }
 
 // switchEngine restarts the host when the engine chosen in the settings is
@@ -453,9 +457,16 @@ func revealInFileManager(path string) error {
 type sharedHost struct {
 	mu sync.Mutex
 	c  *client.Client
+	// before runs before the first connection (waits for the migration).
+	before func(ctx context.Context) error
 }
 
 func (h *sharedHost) get(ctx context.Context) (*client.Client, error) {
+	if h.before != nil {
+		if err := h.before(ctx); err != nil {
+			return nil, err
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.c == nil {

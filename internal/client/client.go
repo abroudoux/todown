@@ -550,6 +550,11 @@ func (c *Client) ClearOpenSubtitles(ctx context.Context) error {
 	return c.do(ctx, "POST", "setup/opensubtitles/clear", nil, nil)
 }
 
+// ClearAPIKey forgets the personal OpenSubtitles API key.
+func (c *Client) ClearAPIKey(ctx context.Context) error {
+	return c.do(ctx, "POST", "setup/opensubtitles/apikey/clear", nil, nil)
+}
+
 // SetEngine chooses the download engine ("embedded" or "transmission"),
 // used from the host's next start.
 func (c *Client) SetEngine(ctx context.Context, engine string) error {
