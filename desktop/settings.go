@@ -58,6 +58,8 @@ type SettingsView struct {
 
 	Tools         []SettingsTool `json:"tools"`
 	ToolsMessage  string         `json:"tools_message"`
+	ToolsCommand  string         `json:"tools_command"`
+	ToolsAfter    string         `json:"tools_after"`
 	CanReinstall  bool           `json:"can_reinstall"`
 	ReinstallHelp string         `json:"reinstall_help"`
 
@@ -110,6 +112,8 @@ func (s *Setup) settingsView(st setup.SetupState) SettingsView {
 		APIKeyURL:     opensubtitles.ConsumersURL,
 		Storage:       st.OpenSubtitlesStorage,
 		ToolsMessage:  ob.ToolsMessage,
+		ToolsCommand:  ob.ToolsCommand,
+		ToolsAfter:    ob.ToolsAfter,
 		Engine:        st.Engine,
 		Engines: []EngineOption{
 			{Value: "embedded", Label: "Intégré (recommandé)", Help: "Télécharge dans todown, sans rien installer."},

@@ -9,7 +9,7 @@ import (
 
 func TestManualInstallPerOS(t *testing.T) {
 	for goos, want := range map[string]string{"windows": "winget install Gyan.FFmpeg", "darwin": "brew install ffmpeg", "linux": "apt install ffmpeg"} {
-		if got := ManualInstall(goos); !strings.Contains(got, want) || !strings.Contains(got, "Réessayer") {
+		if got := ManualInstall(goos); !strings.HasSuffix(got.Command, want) || got.Steps == "" || !strings.Contains(got.After, "Réessayer") {
 			t.Errorf("%s: %q", goos, got)
 		}
 	}

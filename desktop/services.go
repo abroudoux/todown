@@ -98,8 +98,12 @@ type OnboardingState struct {
 	ToolsReady bool `json:"tools_ready"`
 	// CanInstall: a missing tool can be downloaded (« Installer »).
 	CanInstall bool `json:"can_install"`
-	// ToolsMessage explains the missing tools todown cannot download yet.
+	// ToolsMessage explains the missing tools todown cannot download yet and
+	// how to install them: paste ToolsCommand in a terminal (« Copier »),
+	// then ToolsAfter.
 	ToolsMessage string `json:"tools_message"`
+	ToolsCommand string `json:"tools_command"`
+	ToolsAfter   string `json:"tools_after"`
 	// FilmsDir is the films folder: the current one when it exists, else
 	// the proposal (todown in the videos folder of the OS).
 	FilmsDir   string `json:"films_dir"`
@@ -182,12 +186,16 @@ func view(st setup.SetupState) OnboardingState {
 		v.ToolsReady = v.ToolsReady && t.Installed
 		v.Tools = append(v.Tools, row)
 	}
+	m := tools.ManualInstall(runtime.GOOS)
 	switch len(unavailable) {
 	case 0:
 	case 1:
-		v.ToolsMessage = unavailable[0] + " ne peut pas encore être installé automatiquement. " + tools.ManualInstall(runtime.GOOS)
+		v.ToolsMessage = unavailable[0] + " ne peut pas encore être installé automatiquement. " + m.Steps
 	default:
-		v.ToolsMessage = strings.Join(unavailable, " et ") + " ne peuvent pas encore être installés automatiquement (ffprobe est fourni avec ffmpeg). " + tools.ManualInstall(runtime.GOOS)
+		v.ToolsMessage = strings.Join(unavailable, " et ") + " ne peuvent pas encore être installés automatiquement (ffprobe est fourni avec ffmpeg). " + m.Steps
+	}
+	if len(unavailable) > 0 {
+		v.ToolsCommand, v.ToolsAfter = m.Command, m.After
 	}
 	v.CanFinish = v.ToolsReady && st.FilmsDirOK
 	return v

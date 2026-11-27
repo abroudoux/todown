@@ -196,9 +196,13 @@ export interface OnboardingState {
     "can_install": boolean;
 
     /**
-     * ToolsMessage explains the missing tools todown cannot download yet.
+     * ToolsMessage explains the missing tools todown cannot download yet and
+     * how to install them: paste ToolsCommand in a terminal (« Copier »),
+     * then ToolsAfter.
      */
     "tools_message": string;
+    "tools_command": string;
+    "tools_after": string;
 
     /**
      * FilmsDir is the films folder: the current one when it exists, else
@@ -376,6 +380,8 @@ export interface SettingsView {
     "api_key_url": string;
     "tools": SettingsTool[] | null;
     "tools_message": string;
+    "tools_command": string;
+    "tools_after": string;
     "can_reinstall": boolean;
     "reinstall_help": string;
 

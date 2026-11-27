@@ -5,6 +5,7 @@ import { Browser, Events } from "@wailsio/runtime";
 import { Setup, type SettingsView } from "./bindings/github.com/abroudoux/todown/desktop";
 import { SetupProgress } from "./bindings/events";
 import { guardDrops } from "./nodrop";
+import { showCommand, wireCopy } from "./copy";
 
 guardDrops();
 
@@ -84,6 +85,7 @@ function render() {
     }),
   );
   setText("tools-message", v.tools_message);
+  showCommand(v.tools_command, v.tools_after);
   $<HTMLButtonElement>("tools-reinstall").disabled = !v.can_reinstall || reinstalling;
   $("tools-reinstall-help").textContent = v.reinstall_help;
 
@@ -237,3 +239,5 @@ document.addEventListener("contextmenu", (e) => {
 });
 window.addEventListener("focus", refresh);
 refresh();
+
+wireCopy($<HTMLButtonElement>("tools-copy"), () => view?.tools_command ?? "");

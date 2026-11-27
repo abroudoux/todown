@@ -316,14 +316,23 @@ func findWinget(file string) (string, bool) {
 	return "", false
 }
 
-// ManualInstall tells how to install ffmpeg by hand on goos, when todown
-// cannot download it there.
-func ManualInstall(goos string) string {
+// Manual says how to install ffmpeg (and ffprobe, which comes with it) by
+// hand, when todown cannot download it: Steps, then the Command to paste in
+// a terminal, then After.
+type Manual struct {
+	Steps   string
+	Command string
+	After   string
+}
+
+// ManualInstall is the Manual for goos.
+func ManualInstall(goos string) Manual {
+	after := "Quand c'est fini, reviens ici et clique sur Réessayer."
 	switch goos {
 	case "windows":
-		return "Pour l'installer : ouvre le menu Démarrer, tape « Terminal » et ouvre-le, colle la commande winget install Gyan.FFmpeg puis appuie sur Entrée. Quand c'est fini, reviens ici et clique sur Réessayer."
+		return Manual{"Ouvre le menu Démarrer, tape « Terminal » et ouvre-le, colle cette commande puis appuie sur Entrée :", "winget install Gyan.FFmpeg", after}
 	case "darwin":
-		return "Pour l'installer : ouvre le Terminal et lance brew install ffmpeg (Homebrew : https://brew.sh). Quand c'est fini, reviens ici et clique sur Réessayer."
+		return Manual{"Ouvre l'app Terminal, colle cette commande puis appuie sur Entrée (il faut Homebrew, voir brew.sh) :", "brew install ffmpeg", after}
 	}
-	return "Pour l'installer : utilise le gestionnaire de paquets de ton système (par exemple sudo apt install ffmpeg). Quand c'est fini, reviens ici et clique sur Réessayer."
+	return Manual{"Ouvre un terminal, colle cette commande puis appuie sur Entrée (Debian, Ubuntu ; sinon le gestionnaire de paquets de ton système) :", "sudo apt install ffmpeg", after}
 }

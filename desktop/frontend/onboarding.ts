@@ -6,6 +6,7 @@ import { Browser, Events } from "@wailsio/runtime";
 import { Setup, type OnboardingState } from "./bindings/github.com/abroudoux/todown/desktop";
 import { SetupProgress } from "./bindings/events";
 import { enterMain } from "./main";
+import { showCommand, wireCopy } from "./copy";
 
 const SIGNUP_URL = "https://www.opensubtitles.com/fr/users/sign_up";
 
@@ -79,6 +80,7 @@ function renderTools() {
   );
   $("tools-message").textContent = state.tools_message;
   $("tools-message").hidden = state.tools_message === "";
+  showCommand(state.tools_command, state.tools_after);
   $<HTMLButtonElement>("tools-install").hidden = !state.can_install || state.tools_ready;
   $<HTMLButtonElement>("tools-install").disabled = installing;
   $<HTMLButtonElement>("tools-recheck").hidden = state.tools_message === "";
@@ -116,6 +118,7 @@ Events.On(SetupProgress, (ev) => {
 });
 
 $("tools-install").addEventListener("click", install);
+wireCopy($<HTMLButtonElement>("tools-copy"), () => state?.tools_command ?? "");
 $("tools-retry").addEventListener("click", install);
 $("tools-recheck").addEventListener("click", () => {
   toolsError("");

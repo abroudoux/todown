@@ -1,6 +1,8 @@
 #!/bin/bash
-# Builds todown from its sources into build/:
-#   build/todown.app  macOS app (Apple silicon), one binary inside
+# Builds todown from its sources into build/, one file per platform:
+#   build/todown.dmg  macOS (Apple silicon): todown.app, one binary inside,
+#                     to drag into Applications (an app is a folder, hence
+#                     the disk image)
 #   build/todown.exe  Windows app (64 bits), one binary
 # Each binary is the app and, with arguments, the todown command line.
 #
@@ -76,10 +78,14 @@ SYSO="desktop/wails_windows_amd64.syso"
 rm -f "$SYSO"
 
 # Replace the previous build only once everything is built.
-rm -rf "$OUT/todown.app" "$OUT/todown.exe"
-mv "$TMP/todown.app" "$TMP/todown.exe" "$OUT/"
-rm -rf "$TMP"
-echo "✓ $OUT/todown.app"
+step "image disque"
+mkdir "$TMP/dmg"
+ditto "$TMP/todown.app" "$TMP/dmg/todown.app"
+ln -s /Applications "$TMP/dmg/Applications"
+hdiutil create -quiet -volname todown -srcfolder "$TMP/dmg" -fs HFS+ -format UDZO -ov "$TMP/todown.dmg"
+rm -rf "$OUT/todown.app" "$OUT/todown-mac.zip" "$OUT/todown.dmg" "$OUT/todown.exe"
+mv "$TMP/todown.dmg" "$TMP/todown.exe" "$OUT/"
+echo "✓ $OUT/todown.dmg"
 echo "✓ $OUT/todown.exe"
 
 if [[ $INSTALL == 1 ]]; then
@@ -87,7 +93,7 @@ if [[ $INSTALL == 1 ]]; then
   DEST="$HOME/Applications/todown.app"
   mkdir -p "$HOME/Applications" "$HOME/.local/bin"
   rm -rf "$DEST.new"
-  ditto "$OUT/todown.app" "$DEST.new"
+  ditto "$TMP/todown.app" "$DEST.new"
   rm -rf "$DEST"
   mv "$DEST.new" "$DEST"
   ln -sfn "$DEST/Contents/MacOS/todown" "$HOME/.local/bin/todown"
@@ -96,3 +102,4 @@ if [[ $INSTALL == 1 ]]; then
   echo "$ROOT" > "$CONFIG/source-dir"
   echo "✓ $DEST (commande : ~/.local/bin/todown)"
 fi
+rm -rf "$TMP"

@@ -529,3 +529,10 @@ summary { color: var(--muted); font-weight: 500; }
 
 .howto { margin: 4px 0 12px; padding-left: 20px; }
 .howto li + li { margin-top: 4px; }
+
+/* A terminal command to copy (ffmpeg to install by hand). */
+.command { display: flex; align-items: center; gap: 8px; margin: 8px 0; padding: 6px 6px 6px 12px;
+  background: rgba(0, 0, 0, 0.05); border-radius: 8px; }
+.command[hidden] { display: none; }
+.command code { flex: 1; font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }

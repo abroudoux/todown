@@ -206,14 +206,15 @@ func TestStateTools(t *testing.T) {
 	// ffmpeg is missing and not published yet for this platform.
 	h.state.Tools[0].Installable = false
 	st, _ = s.State(ctx)
-	want := "ffmpeg ne peut pas encore être installé automatiquement. " + tools.ManualInstall(runtime.GOOS)
-	if st.CanInstall || st.ToolsMessage != want || st.Tools[0].Status != ToolUnavailable {
+	m := tools.ManualInstall(runtime.GOOS)
+	want := "ffmpeg ne peut pas encore être installé automatiquement. " + m.Steps
+	if st.CanInstall || st.ToolsMessage != want || st.ToolsCommand != m.Command || st.ToolsAfter != m.After || st.Tools[0].Status != ToolUnavailable {
 		t.Fatalf("CanInstall=%v message=%q", st.CanInstall, st.ToolsMessage)
 	}
 	h.state.Tools[1].Installed = false
 	h.state.Tools[1].Installable = false
 	st, _ = s.State(ctx)
-	if !strings.HasPrefix(st.ToolsMessage, "ffmpeg et ffprobe ne peuvent pas encore être installés") || !strings.Contains(st.ToolsMessage, "Réessayer") {
+	if !strings.HasPrefix(st.ToolsMessage, "ffmpeg et ffprobe ne peuvent pas encore être installés") || st.ToolsCommand == "" {
 		t.Fatalf("message: %q", st.ToolsMessage)
 	}
 }
