@@ -18,6 +18,3 @@ desktop/*.syso
 # espace de travail des agents
 .superpowers/
 
-# archives ffmpeg locales
-/dist-tools/
-/.build-ffmpeg/

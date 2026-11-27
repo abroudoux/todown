@@ -130,6 +130,7 @@ func TestInstallOK(t *testing.T) {
 	if lastDone != int64(len(archive)) || lastTotal != int64(len(archive)) {
 		t.Fatalf("progress: %d/%d, attendu %d", lastDone, lastTotal, len(archive))
 	}
+	CleanArchives() // the archive is kept for the other tools until then
 	if n := leftovers(t); len(n) != 1 {
 		t.Fatalf("fichiers résiduels: %v", n)
 	}
@@ -224,6 +225,7 @@ func TestInstallMissingBinInArchive(t *testing.T) {
 	if err == nil {
 		t.Fatal("erreur attendue")
 	}
+	CleanArchives() // the archive is kept for the other tools until then
 	if n := leftovers(t); len(n) != 0 {
 		t.Fatalf("fichiers résiduels: %v", n)
 	}
@@ -302,15 +304,12 @@ func TestPathMissing(t *testing.T) {
 
 func TestManifest(t *testing.T) {
 	m := Manifest("windows", "amd64")
-	if len(m) != 2 || m[0].Name != "ffmpeg" || m[1].Name != "ffprobe" {
+	if len(m) != 2 || m[0].Name != "ffmpeg" || m[1].Name != "ffprobe" || m[0].Version != "9.1" {
 		t.Fatalf("%+v", m)
 	}
-	if m[0].Bin != "ffmpeg.exe" || !strings.HasSuffix(m[0].URL, "/tools-ffmpeg-7.1/ffmpeg-7.1-windows-amd64.zip") {
-		t.Fatalf("%+v", m[0])
-	}
-	l := Manifest("linux", "arm64")
-	if l[1].Bin != "ffprobe" || !strings.HasSuffix(l[1].URL, "ffprobe-7.1-linux-arm64.tar.xz") {
-		t.Fatalf("%+v", l[1])
+	// One archive for both tools on Windows.
+	if m[0].URL != m[1].URL || m[1].Bin != "ffmpeg-9.1-essentials_build/bin/ffprobe.exe" {
+		t.Fatalf("%+v", m)
 	}
 	if Manifest("plan9", "mips") != nil {
 		t.Fatal("nil attendu")
@@ -323,34 +322,19 @@ func TestManifestCoversPlatforms(t *testing.T) {
 		{"linux", "amd64"}, {"linux", "arm64"},
 	}
 	hex64 := regexp.MustCompile(`^[0-9a-f]{64}$`)
-	missing := 0
 	for _, p := range platforms {
 		m := Manifest(p.goos, p.goarch)
 		if len(m) != 2 || m[0].Name != "ffmpeg" || m[1].Name != "ffprobe" {
 			t.Fatalf("%s/%s : ffmpeg et ffprobe attendus, obtenu %+v", p.goos, p.goarch, m)
 		}
-		ext, exe := "tar.xz", ""
-		if p.goos == "windows" {
-			ext, exe = "zip", ".exe"
-		}
 		for _, tool := range m {
-			wantURL := "https://github.com/abroudoux/todown/releases/download/tools-ffmpeg-7.1/" +
-				tool.Name + "-7.1-" + p.goos + "-" + p.goarch + "." + ext
-			if tool.URL != wantURL {
-				t.Errorf("%s/%s %s : URL %q, attendu %q", p.goos, p.goarch, tool.Name, tool.URL, wantURL)
+			if !strings.HasPrefix(tool.URL, "https://") || !hex64.MatchString(tool.SHA256) || !filepath.IsLocal(tool.Bin) {
+				t.Errorf("%s/%s %s : %+v", p.goos, p.goarch, tool.Name, tool)
 			}
-			if tool.Bin != tool.Name+exe {
+			if !strings.HasSuffix(tool.Bin, exeName(tool.Name)) && !strings.HasSuffix(tool.Bin, tool.Name+".exe") {
 				t.Errorf("%s/%s %s : Bin %q", p.goos, p.goarch, tool.Name, tool.Bin)
 			}
-			if tool.SHA256 == "" {
-				missing++
-			} else if !hex64.MatchString(tool.SHA256) {
-				t.Errorf("%s/%s %s : empreinte invalide %q", p.goos, p.goarch, tool.Name, tool.SHA256)
-			}
 		}
-	}
-	if missing > 0 {
-		t.Skip("empreintes SHA-256 pas encore publiées : lance `go run ./scripts/update-manifest SHA256SUMS` après la release tools-ffmpeg-7.1")
 	}
 }
 
@@ -382,5 +366,32 @@ func TestInstallResetIsNotOffline(t *testing.T) {
 	err := Install(context.Background(), Tool{Name: "ffmpeg", URL: srv.URL, SHA256: "ab", Bin: "ffmpeg"}, nil)
 	if err == nil || strings.Contains(err.Error(), OfflineMsg) {
 		t.Fatalf("erreur: %v", err)
+	}
+}
+
+// ffmpeg and ffprobe in one archive (Windows): downloaded once.
+func TestInstallSharedArchiveOnce(t *testing.T) {
+	isolate(t)
+	archive := makeZip(t, map[string]string{"bin/ffmpeg.exe": "FF", "bin/ffprobe.exe": "FP"})
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Write(archive)
+	}))
+	defer srv.Close()
+	for _, tool := range []Tool{
+		{Name: "ffmpeg", URL: srv.URL, SHA256: sum(archive), Bin: "bin/ffmpeg.exe"},
+		{Name: "ffprobe", URL: srv.URL, SHA256: sum(archive), Bin: "bin/ffprobe.exe"},
+	} {
+		if err := Install(context.Background(), tool, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hits != 1 {
+		t.Fatalf("archive téléchargée %d fois", hits)
+	}
+	CleanArchives()
+	if n := leftovers(t); len(n) != 2 {
+		t.Fatalf("fichiers: %v", n)
 	}
 }

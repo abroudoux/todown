@@ -477,9 +477,11 @@ func TestSettingsCalls(t *testing.T) {
 	if err := c.ClearAPIKey(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// No tool is published yet: the host says so.
-	if err := c.ReinstallTools(ctx, nil); err == nil || !strings.Contains(err.Error(), "téléchargeable") {
-		t.Fatalf("réinstallation = %v", err)
+	// The call reaches the host; cancelled at once, it downloads nothing.
+	cctx, stop := context.WithCancel(ctx)
+	stop()
+	if err := c.ReinstallTools(cctx, nil); err == nil {
+		t.Fatal("réinstallation annulée sans erreur")
 	}
 }
 

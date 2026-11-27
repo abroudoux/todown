@@ -140,6 +140,7 @@ func InstallMissing(ctx context.Context, progress func(tool string, done, total 
 		}
 		return nil
 	}
+	defer tools.CleanArchives()
 	for _, t := range missing {
 		err := install(ctx, t, func(done, total int64) {
 			if progress != nil {
@@ -165,6 +166,7 @@ func ReinstallTools(ctx context.Context, progress func(tool string, done, total 
 	if len(published) == 0 {
 		return errors.New("aucun outil n'est encore téléchargeable pour cette plateforme")
 	}
+	defer tools.CleanArchives()
 	for _, t := range published {
 		err := install(ctx, t, func(done, total int64) {
 			if progress != nil {

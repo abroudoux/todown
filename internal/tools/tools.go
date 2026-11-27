@@ -127,7 +127,9 @@ func version(bin string) string {
 }
 
 // Install downloads t, checks its SHA-256, extracts t.Bin from the archive
-// and moves it atomically into ToolsDir. On any failure nothing is left behind.
+// and moves it atomically into ToolsDir. The checked archive is kept until
+// CleanArchives, so tools sharing it (ffmpeg and ffprobe on Windows) download
+// it once. On any failure nothing else is left behind.
 func Install(ctx context.Context, t Tool, progress func(done, total int64)) (err error) {
 	if t.SHA256 == "" {
 		return fmt.Errorf("%s : outil non disponible pour cette plateforme", t.Name)
@@ -139,11 +141,18 @@ func Install(ctx context.Context, t Tool, progress func(done, total int64)) (err
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	partial := filepath.Join(dir, ".partial-"+t.Name)
-	defer os.Remove(partial)
-
-	if err := download(ctx, t, partial, progress); err != nil {
-		return err
+	archive := filepath.Join(dir, archivePrefix+t.SHA256)
+	if !hasSHA256(archive, t.SHA256) {
+		partial := filepath.Join(dir, ".partial-"+t.Name)
+		defer os.Remove(partial)
+		if err := download(ctx, t, partial, progress); err != nil {
+			return err
+		}
+		if err := os.Rename(partial, archive); err != nil {
+			return err
+		}
+	} else if progress != nil {
+		progress(1, 1)
 	}
 
 	tmp, err := os.CreateTemp(dir, ".extract-"+t.Name+"-*")
@@ -156,7 +165,7 @@ func Install(ctx context.Context, t Tool, progress func(done, total int64)) (err
 			os.Remove(tmp.Name())
 		}
 	}()
-	if err := extract(partial, t.Bin, tmp); err != nil {
+	if err := extract(archive, t.Bin, tmp); err != nil {
 		return fmt.Errorf("%s : extraction impossible : %w", t.Name, err)
 	}
 	if err := tmp.Close(); err != nil {
@@ -335,4 +344,30 @@ func ManualInstall(goos string) Manual {
 		return Manual{"Ouvre l'app Terminal, colle cette commande puis appuie sur Entrée (il faut Homebrew, voir brew.sh) :", "brew install ffmpeg", after}
 	}
 	return Manual{"Ouvre un terminal, colle cette commande puis appuie sur Entrée (Debian, Ubuntu ; sinon le gestionnaire de paquets de ton système) :", "sudo apt install ffmpeg", after}
+}
+
+// archivePrefix names the downloaded archives kept in ToolsDir.
+const archivePrefix = ".archive-"
+
+// CleanArchives removes the archives Install kept (call it once the tools
+// are installed).
+func CleanArchives() {
+	matches, _ := filepath.Glob(filepath.Join(paths.ToolsDir(), archivePrefix+"*"))
+	for _, m := range matches {
+		os.Remove(m)
+	}
+}
+
+// hasSHA256 reports whether the file at p exists with that SHA-256.
+func hasSHA256(p, want string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return strings.EqualFold(hex.EncodeToString(h.Sum(nil)), want)
 }
