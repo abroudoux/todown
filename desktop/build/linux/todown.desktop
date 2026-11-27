@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=todown
+GenericName=Téléchargeur de films
+Comment=Télécharge les films d'une liste Letterboxd, avec sous-titres.
+Exec=todown-desktop
+Icon=todown
+Terminal=false
+Categories=AudioVideo;Video;Network;
+Keywords=letterboxd;films;sous-titres;

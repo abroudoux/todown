@@ -15,6 +15,8 @@ import (
 
 	"github.com/abroudoux/todown/internal/subsync"
 	"github.com/abroudoux/todown/internal/tools"
+
+	"github.com/abroudoux/todown/internal/proc"
 )
 
 var videoExts = map[string]bool{".mp4": true, ".mkv": true, ".avi": true, ".m4v": true, ".mov": true}
@@ -110,7 +112,7 @@ func Remux(video string, subs []Track, out string) error {
 	tmp := out + ".part.mkv"
 	args = append(args, tmp)
 
-	cmd := exec.Command(ffmpeg, args...)
+	cmd := proc.Hide(exec.Command(ffmpeg, args...))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -135,8 +137,8 @@ func Duration(video string) time.Duration {
 	if err != nil {
 		return 0
 	}
-	out, err := exec.Command(ffprobe, "-v", "error", "-show_entries", "format=duration",
-		"-of", "default=noprint_wrappers=1:nokey=1", video).Output()
+	out, err := proc.Hide(exec.Command(ffprobe, "-v", "error", "-show_entries", "format=duration",
+		"-of", "default=noprint_wrappers=1:nokey=1", video)).Output()
 	if err != nil {
 		return 0
 	}
@@ -145,4 +147,43 @@ func Duration(video string) time.Duration {
 		return 0
 	}
 	return time.Duration(secs * float64(time.Second))
+}
+
+// SubtitleLanguages returns the language (ISO 639-2) of each subtitle track
+// of video, in order ("" when a track has none).
+func SubtitleLanguages(video string) ([]string, error) {
+	ffprobe, err := tools.Path("ffprobe")
+	if err != nil {
+		return nil, err
+	}
+	out, err := proc.Hide(exec.Command(ffprobe, "-v", "error", "-select_streams", "s",
+		"-show_entries", "stream_tags=language", "-of", "csv=p=0", video)).Output()
+	if err != nil {
+		return nil, fmt.Errorf("ffprobe: %w", err)
+	}
+	// One line per track, empty for a track without language.
+	var langs []string
+	for _, l := range strings.SplitAfter(string(out), "\n") {
+		if l != "" {
+			langs = append(langs, strings.TrimSpace(l))
+		}
+	}
+	return langs, nil
+}
+
+// ExtractSubtitle writes subtitle track n (0-based, among the subtitle
+// tracks) of video to out (.srt).
+func ExtractSubtitle(video string, n int, out string) error {
+	ffmpeg, err := tools.Path("ffmpeg")
+	if err != nil {
+		return err
+	}
+	cmd := proc.Hide(exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+		"-i", video, "-map", fmt.Sprintf("0:s:%d", n), "-c:s", "srt", out))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("ffmpeg: %w\n%s", err, tail(stderr.String(), 5))
+	}
+	return nil
 }

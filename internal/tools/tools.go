@@ -24,6 +24,8 @@ import (
 
 	"github.com/abroudoux/todown/internal/paths"
 	"github.com/ulikunitz/xz"
+
+	"github.com/abroudoux/todown/internal/proc"
 )
 
 // Check is the state of one tool on this machine.
@@ -60,6 +62,13 @@ func find(name string) (string, bool) {
 	}
 	if p, err := exec.LookPath(name); err == nil {
 		return p, true
+	}
+	if runtime.GOOS == "windows" {
+		// winget adds its folder to PATH only for programs started after the
+		// install: look there too, so « Réessayer » finds it right away.
+		if p, ok := findWinget(file); ok {
+			return p, true
+		}
 	}
 	if runtime.GOOS == "darwin" {
 		for _, d := range brewDirs {
@@ -103,7 +112,7 @@ func Path(name string) (string, error) {
 func version(bin string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "-version").Output()
+	out, err := proc.Hide(exec.CommandContext(ctx, bin, "-version")).Output()
 	if err != nil {
 		return ""
 	}
@@ -285,4 +294,36 @@ func extractTarXz(r io.Reader, bin string, w io.Writer) error {
 		_, err = io.Copy(w, tr)
 		return err
 	}
+}
+
+// findWinget looks for file where winget puts ffmpeg (Gyan.FFmpeg): its
+// links folder, then the package folder.
+func findWinget(file string) (string, bool) {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		return "", false
+	}
+	winget := filepath.Join(base, "Microsoft", "WinGet")
+	if p := filepath.Join(winget, "Links", file); isFile(p) {
+		return p, true
+	}
+	matches, _ := filepath.Glob(filepath.Join(winget, "Packages", "Gyan.FFmpeg*", "*", "bin", file))
+	for _, p := range matches {
+		if isFile(p) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// ManualInstall tells how to install ffmpeg by hand on goos, when todown
+// cannot download it there.
+func ManualInstall(goos string) string {
+	switch goos {
+	case "windows":
+		return "Pour l'installer : ouvre le menu Démarrer, tape « Terminal » et ouvre-le, colle la commande winget install Gyan.FFmpeg puis appuie sur Entrée. Quand c'est fini, reviens ici et clique sur Réessayer."
+	case "darwin":
+		return "Pour l'installer : ouvre le Terminal et lance brew install ffmpeg (Homebrew : https://brew.sh). Quand c'est fini, reviens ici et clique sur Réessayer."
+	}
+	return "Pour l'installer : utilise le gestionnaire de paquets de ton système (par exemple sudo apt install ffmpeg). Quand c'est fini, reviens ici et clique sur Réessayer."
 }

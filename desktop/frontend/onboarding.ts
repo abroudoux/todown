@@ -55,6 +55,7 @@ async function refresh(): Promise<OnboardingState> {
   renderTools();
   renderFolder();
   $("account-configured").hidden = state.opensubtitles !== "configured";
+  renderAPIKey();
   return state;
 }
 
@@ -155,24 +156,45 @@ $("folder-next").addEventListener("click", async () => {
 
 // --- 3. Compte OpenSubtitles ---
 
+// renderAPIKey shows the API key field and how to create one when this
+// build has no key of its own.
+function renderAPIKey() {
+  if (!state) return;
+  const ask = state.ask_api_key;
+  $("account-apikey-help").hidden = !ask;
+  $("account-apikey-label").hidden = !ask;
+  $<HTMLInputElement>("account-apikey").placeholder = state.has_api_key ? "Déjà enregistrée : laisse vide pour la garder" : "";
+  $("account-skip").textContent = ask
+    ? "Passer (sans sous-titres, à configurer plus tard dans les Réglages)"
+    : "Passer (à configurer plus tard dans les Réglages)";
+}
+
 // leaveAccount clears the password (never kept in the page) and goes on.
 function leaveAccount(to: Screen) {
   $<HTMLInputElement>("account-pass").value = "";
+  $<HTMLInputElement>("account-apikey").value = "";
   setError("account-error", "");
   show(to);
 }
 
-$("account-signup").addEventListener("click", (e) => {
+for (const id of ["account-signup", "account-signup-2"]) {
+  $(id).addEventListener("click", (e) => {
+    e.preventDefault();
+    Browser.OpenURL(SIGNUP_URL);
+  });
+}
+$("account-apikey-link").addEventListener("click", (e) => {
   e.preventDefault();
-  Browser.OpenURL(SIGNUP_URL);
+  if (state) Browser.OpenURL(state.api_key_url);
 });
 $("account-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   setError("account-error", "");
   const user = $<HTMLInputElement>("account-user").value;
   const pass = $<HTMLInputElement>("account-pass").value;
+  const key = state?.ask_api_key ? $<HTMLInputElement>("account-apikey").value : "";
   try {
-    await busy($<HTMLButtonElement>("account-next"), "Vérification…", () => Setup.SetOpenSubtitles(user, pass));
+    await busy($<HTMLButtonElement>("account-next"), "Vérification…", () => Setup.SetOpenSubtitles(key, user, pass));
     await refresh();
     leaveAccount("ready");
   } catch (err) {

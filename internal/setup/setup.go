@@ -48,6 +48,11 @@ type SetupState struct {
 	// PersonalAPIKey: a personal OpenSubtitles API key is stored (taken over
 	// from an older todown); it is used instead of the app's own key.
 	PersonalAPIKey bool `json:"personal_api_key,omitempty"`
+	// AskAPIKey: this build has no API key of its own, so the user enters
+	// theirs (created on ConsumersURL); without one, no subtitles.
+	AskAPIKey bool `json:"ask_api_key,omitempty"`
+	// HasAPIKey: an API key is available (environment, stored or the app's).
+	HasAPIKey bool `json:"has_api_key"`
 	// Engine is the configured download engine: "embedded" or "transmission".
 	Engine string `json:"engine"`
 	Done   bool   `json:"done"`
@@ -71,6 +76,8 @@ func State() SetupState {
 		Engine:          c.EngineName(),
 		Done:            c.SetupDone,
 		PersonalAPIKey:  secrets.HasAPIKey(),
+		AskAPIKey:       !opensubtitles.HasAppKey(),
+		HasAPIKey:       opensubtitles.HasAPIKey(),
 	}
 	if u := os.Getenv("OPENSUBTITLES_USERNAME"); u != "" {
 		s.OpenSubtitlesUser, s.OpenSubtitlesStorage = u, "env"
@@ -187,14 +194,30 @@ func SetEngine(name string) error {
 func SetFilmsDir(dir string) error { return config.SetFilmsDir(dir) }
 
 // SetOpenSubtitles checks the account with OpenSubtitles (/login) and only
-// then stores it in the keyring (or the fallback file).
-func SetOpenSubtitles(user, pass string) error {
-	user, pass = strings.TrimSpace(user), strings.TrimSpace(pass)
+// then stores it in the keyring (or the fallback file). key is the user's
+// own API key: "" keeps the one already available (stored or the app's).
+func SetOpenSubtitles(key, user, pass string) error {
+	key, user, pass = strings.TrimSpace(key), strings.TrimSpace(user), strings.TrimSpace(pass)
+	if key == "" && !opensubtitles.HasAPIKey() {
+		return errors.New("clé API requise : crée-la sur " + opensubtitles.ConsumersURL)
+	}
 	if user == "" || pass == "" {
 		return errors.New("identifiant et mot de passe requis")
 	}
-	if err := opensubtitles.CheckLogin(&http.Client{Timeout: 30 * time.Second}, user, pass); err != nil {
+	httpClient := &http.Client{Timeout: 30 * time.Second}
+	var err error
+	if key != "" {
+		err = opensubtitles.CheckLoginWithKey(httpClient, key, user, pass)
+	} else {
+		err = opensubtitles.CheckLogin(httpClient, user, pass)
+	}
+	if err != nil {
 		return err
+	}
+	if key != "" {
+		if err := secrets.SetAPIKey(key); err != nil {
+			return err
+		}
 	}
 	if err := secrets.SetOpenSubtitles(user, pass); err != nil {
 		return err

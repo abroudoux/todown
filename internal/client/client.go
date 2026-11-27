@@ -533,8 +533,10 @@ func (c *Client) SetupFilmsDir(ctx context.Context, dir string) (string, error) 
 	return r["films_dir"], err
 }
 
-func (c *Client) SetOpenSubtitles(ctx context.Context, user, pass string) error {
-	return c.do(ctx, "POST", "setup/opensubtitles", map[string]string{"user": user, "pass": pass}, nil)
+// SetOpenSubtitles checks and stores the account; key ("" to keep the
+// current one) is the user's own API key.
+func (c *Client) SetOpenSubtitles(ctx context.Context, key, user, pass string) error {
+	return c.do(ctx, "POST", "setup/opensubtitles", map[string]string{"api_key": key, "user": user, "pass": pass}, nil)
 }
 
 func (c *Client) SkipOpenSubtitles(ctx context.Context) error {

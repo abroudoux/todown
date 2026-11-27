@@ -16,8 +16,18 @@ import (
 // Version is "dev" for a build without the flag.
 var Version = "dev"
 
+// Fingerprint identifies the sources this binary was built from (see
+// internal/devbuild), set by scripts/build.sh; "" otherwise.
+var Fingerprint string
+
 // IsDev reports whether v is a development build (no version set).
 func IsDev(v string) bool { return v == "" || v == "dev" }
+
+var releaseRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+
+// IsRelease reports whether v is a published release: exactly "1.2.3" (or
+// "v1.2.3"), never a pre-release, a snapshot, a git describe or "+…" build.
+func IsRelease(v string) bool { return releaseRe.MatchString(v) }
 
 // Compare orders two versions: -1 when a is older than b, 0 when equal, 1
 // when newer. Versions are semver "1.2.3" (a leading "v" is allowed,

@@ -9,7 +9,7 @@
     <key>CFBundleDisplayName</key>
     <string>todown</string>
     <key>CFBundleExecutable</key>
-    <string>todown-desktop</string>
+    <string>todown</string>
     <key>CFBundleIdentifier</key>
     <string>com.todown.app</string>
     <key>CFBundleVersion</key>

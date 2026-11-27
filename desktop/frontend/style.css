@@ -526,3 +526,6 @@ body.settings { overflow: auto; }
 details { margin-top: 18px; }
 summary { color: var(--muted); font-weight: 500; }
 #settings .group > li { align-items: flex-start; }
+
+.howto { margin: 4px 0 12px; padding-left: 20px; }
+.howto li + li { margin-top: 4px; }

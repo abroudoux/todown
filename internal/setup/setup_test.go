@@ -80,7 +80,7 @@ func TestSetupStateFresh(t *testing.T) {
 func TestSetupOpenSubtitlesRejectsBadLogin(t *testing.T) {
 	isolate(t)
 	fakeLogin(t, http.StatusUnauthorized)
-	err := SetOpenSubtitles("moi@example.com", "mauvais")
+	err := SetOpenSubtitles("", "moi@example.com", "mauvais")
 	if err == nil || !strings.Contains(err.Error(), "identifiant (pas l'email) ou mot de passe incorrect") {
 		t.Fatalf("err = %v", err)
 	}
@@ -101,7 +101,7 @@ func TestSetupSkipThenConfigureLater(t *testing.T) {
 		t.Fatalf("OpenSubtitles = %q après Passer", s.OpenSubtitles)
 	}
 	fakeLogin(t, http.StatusOK)
-	if err := SetOpenSubtitles(" moi ", "secret"); err != nil {
+	if err := SetOpenSubtitles("", " moi ", "secret"); err != nil {
 		t.Fatal(err)
 	}
 	if s := State(); s.OpenSubtitles != "configured" {
@@ -117,7 +117,7 @@ func TestSetupSkipThenConfigureLater(t *testing.T) {
 
 func TestSetupOpenSubtitlesNeedsBoth(t *testing.T) {
 	isolate(t)
-	if err := SetOpenSubtitles("moi", " "); err == nil {
+	if err := SetOpenSubtitles("", "moi", " "); err == nil {
 		t.Fatal("mot de passe vide accepté")
 	}
 }
@@ -125,7 +125,7 @@ func TestSetupOpenSubtitlesNeedsBoth(t *testing.T) {
 func TestClearOpenSubtitles(t *testing.T) {
 	isolate(t)
 	fakeLogin(t, http.StatusOK)
-	SetOpenSubtitles("moi", "secret")
+	SetOpenSubtitles("", "moi", "secret")
 	if err := ClearOpenSubtitles(); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestClearOpenSubtitlesWithoutKeyring(t *testing.T) {
 	isolate(t)
 	keyring.MockInitWithError(errors.New("pas de dbus"))
 	fakeLogin(t, http.StatusOK)
-	if err := SetOpenSubtitles("moi", "secret"); err != nil {
+	if err := SetOpenSubtitles("", "moi", "secret"); err != nil {
 		t.Fatal(err)
 	}
 	if secrets.Backend() != "file" {
@@ -320,7 +320,7 @@ func TestSetupStateAccountAndEngine(t *testing.T) {
 		t.Fatalf("neuf: %+v", s)
 	}
 	fakeLogin(t, http.StatusOK)
-	SetOpenSubtitles("moi", "secret")
+	SetOpenSubtitles("", "moi", "secret")
 	if s := State(); s.OpenSubtitlesUser != "moi" || s.OpenSubtitlesStorage != "keyring" {
 		t.Fatalf("configuré: %+v", s)
 	}
@@ -371,5 +371,42 @@ func TestReinstallTools(t *testing.T) {
 	manifest = func(goos, goarch string) []tools.Tool { return []tools.Tool{{Name: "ffmpeg"}} }
 	if err := ReinstallTools(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "téléchargeable") {
 		t.Fatalf("rien de publié: %v", err)
+	}
+}
+
+// Without the app's key, the user enters theirs: checked with /login, then
+// stored with the account.
+func TestSetupOpenSubtitlesWithOwnAPIKey(t *testing.T) {
+	isolate(t)
+	t.Setenv("OPENSUBTITLES_API_KEY", "")
+	old := opensubtitles.AppAPIKey
+	opensubtitles.AppAPIKey = ""
+	t.Cleanup(func() { opensubtitles.AppAPIKey = old })
+
+	if s := State(); !s.AskAPIKey || s.HasAPIKey {
+		t.Fatalf("AskAPIKey=%v HasAPIKey=%v sans clé", s.AskAPIKey, s.HasAPIKey)
+	}
+	if err := SetOpenSubtitles("", "moi", "secret"); err == nil || !strings.Contains(err.Error(), "clé API requise") {
+		t.Fatalf("err = %v", err)
+	}
+	fakeLogin(t, http.StatusOK) // accepts the key "cle-de-test" only
+	if err := SetOpenSubtitles("mauvaise", "moi", "secret"); err == nil {
+		t.Fatal("clé refusée acceptée")
+	}
+	if secrets.HasAPIKey() {
+		t.Fatal("clé enregistrée malgré le refus")
+	}
+	if err := SetOpenSubtitles(" cle-de-test ", "moi", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	if secrets.APIKey() != "cle-de-test" {
+		t.Fatalf("clé = %q", secrets.APIKey())
+	}
+	if s := State(); s.OpenSubtitles != "configured" || !s.HasAPIKey {
+		t.Fatalf("après configuration: %+v", s)
+	}
+	// Changing the account later keeps the stored key.
+	if err := SetOpenSubtitles("", "moi", "secret"); err != nil {
+		t.Fatal(err)
 	}
 }

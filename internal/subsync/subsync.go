@@ -26,6 +26,8 @@ import (
 	"unicode/utf8"
 
 	"gonum.org/v1/gonum/dsp/fourier"
+
+	"github.com/abroudoux/todown/internal/proc"
 )
 
 // Result describes the correction applied to every timing: t' = t*Ratio + Offset.
@@ -93,8 +95,8 @@ func Sync(ctx context.Context, ffmpeg, video, srtIn, srtOut string) (Result, err
 // audioEnergy decodes the audio of video to 8 kHz mono and returns the energy
 // of each 10 ms window, streaming the PCM so only the energies stay in memory.
 func audioEnergy(ctx context.Context, ffmpeg, video string) ([]float64, error) {
-	cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
-		"-i", video, "-vn", "-ac", "1", "-ar", strconv.Itoa(sampleRate), "-f", "s16le", "-")
+	cmd := proc.Hide(exec.CommandContext(ctx, ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error",
+		"-i", video, "-vn", "-ac", "1", "-ar", strconv.Itoa(sampleRate), "-f", "s16le", "-"))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()

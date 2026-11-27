@@ -37,3 +37,23 @@ func TestTooManyRequestsRetriesSoon(t *testing.T) {
 		t.Fatalf("erreur %v, attendu une reprise dans la minute", err)
 	}
 }
+
+// A 401 (OpenSubtitles also answers it when it throttles) must make the film
+// wait 24h, never finish it without subtitles.
+func TestUnauthorizedWaitsInsteadOfSkipping(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+		}))
+		c := &Client{HTTP: srv.Client(), APIKey: "k", base: srv.URL}
+		_, err := c.Download(Subtitle{FileID: 1})
+		srv.Close()
+		var q *QuotaError
+		if !errors.As(err, &q) || !q.Refused {
+			t.Fatalf("%d: erreur %v, attendu un refus *QuotaError", status, err)
+		}
+		if d := time.Until(q.ResetAt); d < 23*time.Hour || d > 25*time.Hour {
+			t.Fatalf("%d: reprise dans %v, attendu environ 24 h", status, d)
+		}
+	}
+}

@@ -386,8 +386,9 @@ type (
 		Engine string `json:"engine"`
 	}
 	loginReq struct {
-		User string `json:"user"`
-		Pass string `json:"pass"`
+		APIKey string `json:"api_key"`
+		User   string `json:"user"`
+		Pass   string `json:"pass"`
 	}
 )
 
@@ -492,7 +493,7 @@ func (s *Server) routes(mux *http.ServeMux, workCtx context.Context) {
 	// Through the Core, so the host's films folder changes too.
 	handle(mux, "POST /setup/films-dir", filmsDir)
 	handle(mux, "POST /setup/opensubtitles", func(in loginReq) (any, error) {
-		return okResp, setup.SetOpenSubtitles(in.User, in.Pass)
+		return okResp, setup.SetOpenSubtitles(in.APIKey, in.User, in.Pass)
 	})
 	handle(mux, "POST /setup/opensubtitles/skip", func(struct{}) (any, error) { return okResp, setup.SkipOpenSubtitles() })
 	handle(mux, "POST /setup/opensubtitles/clear", func(struct{}) (any, error) { return okResp, setup.ClearOpenSubtitles() })

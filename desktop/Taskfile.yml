@@ -62,19 +62,9 @@ tasks:
       - go build {{.BUILD_FLAGS}} -o "{{.BIN_DIR}}/{{.APP_NAME}}{{.EXE}}" .
 
   package:
-    summary: macOS .app bundle with todown inside (Contents/MacOS/todown)
-    deps: [build]
-    platforms: [darwin]
-    vars:
-      APP: '{{.BIN_DIR}}/todown.app'
+    summary: build/todown.app and build/todown.exe at the root (scripts/build.sh), one binary each
     cmds:
-      - rm -rf "{{.APP}}"
-      - mkdir -p "{{.APP}}/Contents/MacOS" "{{.APP}}/Contents/Resources"
-      - cp "{{.BIN_DIR}}/{{.APP_NAME}}" "{{.BIN_DIR}}/todown" "{{.APP}}/Contents/MacOS/"
-      - cp build/darwin/Info.plist "{{.APP}}/Contents/Info.plist"
-      - cp build/darwin/icons.icns "{{.APP}}/Contents/Resources/"
-      - xattr -cr "{{.APP}}"
-      - codesign --force --deep --sign - "{{.APP}}"
+      - bash ../scripts/build.sh
 
   run:
     summary: Runs the dev build (wails3 dev); the host is the todown next to it

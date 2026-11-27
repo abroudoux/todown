@@ -92,11 +92,12 @@ export function SetFilmsDir(dir: string): $CancellablePromise<void> {
 }
 
 /**
- * SetOpenSubtitles checks the account with OpenSubtitles and stores it.
- * With both fields empty and an account already stored, it keeps that one.
+ * SetOpenSubtitles checks the account with OpenSubtitles and stores it, with
+ * the user's own API key when given ("" keeps the current one). With every
+ * field empty and an account already stored, it keeps that one.
  */
-export function SetOpenSubtitles(user: string, pass: string): $CancellablePromise<void> {
-    return $Call.ByID(2704225686, user, pass);
+export function SetOpenSubtitles(key: string, user: string, pass: string): $CancellablePromise<void> {
+    return $Call.ByID(2704225686, key, user, pass);
 }
 
 /**

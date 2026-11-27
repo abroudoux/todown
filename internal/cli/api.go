@@ -1,4 +1,4 @@
-package main
+package cli
 
 // Machine-readable interface used by the macOS app:
 //

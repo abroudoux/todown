@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/abroudoux/todown/internal/opensubtitles"
 	"strings"
 
 	"github.com/abroudoux/todown/internal/setup"
@@ -49,6 +50,11 @@ type SettingsView struct {
 	APIKeyHint      string `json:"api_key_hint"`
 	CanClearAPIKey  bool   `json:"can_clear_api_key"`
 	ClearAPIKeyText string `json:"clear_api_key_text"`
+	// AskAPIKey: the account form also asks for the user's own API key
+	// (this build has none); HasAPIKey: one is already stored.
+	AskAPIKey bool   `json:"ask_api_key"`
+	HasAPIKey bool   `json:"has_api_key"`
+	APIKeyURL string `json:"api_key_url"`
 
 	Tools         []SettingsTool `json:"tools"`
 	ToolsMessage  string         `json:"tools_message"`
@@ -99,6 +105,9 @@ func (s *Setup) settingsView(st setup.SetupState) SettingsView {
 		AccountState:  st.OpenSubtitles,
 		AccountUser:   st.OpenSubtitlesUser,
 		AccountHint:   "Gratuit. Il sert à télécharger les sous-titres FR et EN (20 par jour avec un compte, 5 sans).",
+		AskAPIKey:     st.AskAPIKey,
+		HasAPIKey:     st.HasAPIKey,
+		APIKeyURL:     opensubtitles.ConsumersURL,
 		Storage:       st.OpenSubtitlesStorage,
 		ToolsMessage:  ob.ToolsMessage,
 		Engine:        st.Engine,
@@ -133,6 +142,9 @@ func (s *Setup) settingsView(st setup.SetupState) SettingsView {
 	if st.PersonalAPIKey {
 		v.APIKeyLabel = "Clé API personnelle : utilisée"
 		v.APIKeyHint = "Reprise de l'ancienne installation de todown. Efface-la pour utiliser la clé de l'app."
+		if st.AskAPIKey {
+			v.APIKeyHint = "Ta clé API OpenSubtitles. Sans elle, pas de sous-titres. Pour la changer, saisis-en une nouvelle ci-dessous."
+		}
 		v.CanClearAPIKey = true
 		v.ClearAPIKeyText = "Effacer"
 	}

@@ -219,6 +219,18 @@ export interface OnboardingState {
     "opensubtitles": string;
 
     /**
+     * AskAPIKey: the user enters their own OpenSubtitles API key (this
+     * build has none); HasAPIKey: one is already stored.
+     */
+    "ask_api_key": boolean;
+    "has_api_key": boolean;
+
+    /**
+     * APIKeyURL is where the API key is created.
+     */
+    "api_key_url": string;
+
+    /**
      * CanFinish: the tools are installed and the films folder usable.
      */
     "can_finish": boolean;
@@ -354,6 +366,14 @@ export interface SettingsView {
     "api_key_hint": string;
     "can_clear_api_key": boolean;
     "clear_api_key_text": string;
+
+    /**
+     * AskAPIKey: the account form also asks for the user's own API key
+     * (this build has none); HasAPIKey: one is already stored.
+     */
+    "ask_api_key": boolean;
+    "has_api_key": boolean;
+    "api_key_url": string;
     "tools": SettingsTool[] | null;
     "tools_message": string;
     "can_reinstall": boolean;

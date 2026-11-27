@@ -67,7 +67,18 @@
         <p class="muted">Gratuit. Il sert à télécharger les sous-titres FR et EN (20 par jour avec un compte, 5 sans).
           <a href="#" id="account-signup">Créer un compte</a></p>
         <p class="notice ok" id="account-configured" hidden>Un compte est déjà enregistré.</p>
+        <div id="account-apikey-help" hidden>
+          <p class="muted">Il te faut aussi ta propre clé API OpenSubtitles, gratuite. Sans elle, pas de sous-titres.</p>
+          <ol class="howto muted">
+            <li><a href="#" id="account-signup-2">Crée un compte OpenSubtitles</a> et connecte-toi.</li>
+            <li>Ouvre <a href="#" id="account-apikey-link">la page des clés API</a> et crée une application : un nom suffit, par exemple « todown ».</li>
+            <li>Copie la clé affichée et colle-la ci-dessous, avec ton identifiant et ton mot de passe.</li>
+          </ol>
+        </div>
         <div class="group fields">
+          <label id="account-apikey-label" hidden>Clé API
+            <input type="text" id="account-apikey" autocapitalize="off" spellcheck="false" />
+          </label>
           <label>Identifiant (pas l'email)
             <input type="text" id="account-user" autocapitalize="off" spellcheck="false" />
           </label>

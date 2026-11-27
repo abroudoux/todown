@@ -58,6 +58,8 @@ function render() {
   $("apikey-hint").textContent = v.api_key_hint;
   $("apikey-clear").textContent = v.clear_api_key_text;
   $("account-form").hidden = !v.can_edit_account;
+  $("account-apikey-label").hidden = !v.ask_api_key;
+  $<HTMLInputElement>("account-apikey").placeholder = v.has_api_key ? "Déjà enregistrée : laisse vide pour la garder" : "Sans clé, pas de sous-titres";
   $("account-hint").textContent = v.account_hint;
   const user = $<HTMLInputElement>("account-user");
   if (document.activeElement !== user && user.value === "") user.value = v.account_user;
@@ -133,6 +135,10 @@ $("account-signup").addEventListener("click", (e) => {
   e.preventDefault();
   Browser.OpenURL(SIGNUP_URL);
 });
+$("account-apikey-link").addEventListener("click", (e) => {
+  e.preventDefault();
+  if (view) Browser.OpenURL(view.api_key_url);
+});
 $("account-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   setText("account-error", "");
@@ -142,7 +148,9 @@ $("account-form").addEventListener("submit", async (e) => {
   button.disabled = true;
   button.textContent = view?.checking_text ?? "…";
   try {
-    await Setup.SetOpenSubtitles($<HTMLInputElement>("account-user").value, pass.value);
+    const key = $<HTMLInputElement>("account-apikey");
+    await Setup.SetOpenSubtitles(view?.ask_api_key ? key.value : "", $<HTMLInputElement>("account-user").value, pass.value);
+    key.value = "";
     setText("account-ok", view?.saved_text ?? "");
   } catch (err) {
     setText("account-error", message(err));

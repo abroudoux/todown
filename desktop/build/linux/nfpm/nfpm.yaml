@@ -1,0 +1,44 @@
+# .deb of todown (wails3 task package:linux, run on Linux by the release CI).
+# nfpm expands ${VERSION} and ${GOARCH} from the environment; the paths are
+# relative to desktop/.
+name: todown
+arch: ${GOARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: video
+priority: optional
+maintainer: todown
+description: |
+  Télécharge les films d'une liste Letterboxd, avec sous-titres.
+  todown-desktop est l'app ; todown, à côté, est l'hôte qu'elle démarre
+  (et le CLI).
+vendor: todown
+license: Proprietary
+
+contents:
+  # The app and its host, in the same folder (the app starts the todown
+  # next to it).
+  - src: ./build/bin/todown-desktop
+    dst: /usr/bin/todown-desktop
+    file_info: {mode: 0755}
+  - src: ./build/bin/todown
+    dst: /usr/bin/todown
+    file_info: {mode: 0755}
+  - src: ./build/linux/todown-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/todown.png
+  - src: ./build/linux/todown.png
+    dst: /usr/share/icons/hicolor/256x256/apps/todown.png
+  - src: ./build/linux/todown.desktop
+    dst: /usr/share/applications/todown.desktop
+  - src: ./build/bin/THIRD_PARTY_NOTICES.txt
+    dst: /usr/share/doc/todown/THIRD_PARTY_NOTICES.txt
+
+# Built with -tags gtk3: GTK 3 and WebKitGTK 4.1 (Ubuntu 22.04+, Debian 12+).
+depends:
+  - libgtk-3-0 | libgtk-3-0t64
+  - libwebkit2gtk-4.1-0
+
+scripts:
+  postinstall: ./build/linux/nfpm/postinstall.sh
+  postremove: ./build/linux/nfpm/postinstall.sh

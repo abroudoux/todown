@@ -73,8 +73,9 @@ const defaultLockWait = 25 * time.Second
 
 // Run migrates an older installation, once. It is a no-op when there is
 // nothing to migrate (fresh install, Windows, Linux without old state).
-// Development builds never migrate (they would move the state of the
-// developer's daily todown) unless TODOWN_MIGRATE=1; TODOWN_NO_MIGRATE=1
+// Only a published release (exactly 1.2.3) migrates: dev builds, snapshots,
+// pre-releases and "+…" builds would move the state of the developer's daily
+// todown, unless TODOWN_MIGRATE=1; TODOWN_NO_MIGRATE=1
 // turns the migration off for any build.
 // An error means nothing was taken over and the new state folder must not be
 // created yet (the caller should stop). progress may be nil.
@@ -97,8 +98,8 @@ func SkipReason(v string) string {
 	if os.Getenv("TODOWN_NO_MIGRATE") == "1" {
 		return "migration désactivée (TODOWN_NO_MIGRATE=1)"
 	}
-	if version.IsDev(v) && os.Getenv("TODOWN_MIGRATE") != "1" {
-		return "version de développement : pas de migration (TODOWN_MIGRATE=1 pour la forcer)"
+	if !version.IsRelease(v) && os.Getenv("TODOWN_MIGRATE") != "1" {
+		return "version de développement (" + shownDev(v) + ") : pas de migration (TODOWN_MIGRATE=1 pour la forcer)"
 	}
 	return ""
 }
@@ -504,4 +505,11 @@ func parsePlist(data []byte) (args []string, env map[string]string) {
 		}
 	})
 	return args, env
+}
+
+func shownDev(v string) string {
+	if v == "" {
+		return "dev"
+	}
+	return v
 }

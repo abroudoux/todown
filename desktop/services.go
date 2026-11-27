@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/abroudoux/todown/internal/core"
+	"github.com/abroudoux/todown/internal/opensubtitles"
 	"github.com/abroudoux/todown/internal/setup"
 	"github.com/abroudoux/todown/internal/tools"
 )
@@ -27,7 +29,7 @@ type setupHost interface {
 	SetupState(ctx context.Context) (setup.SetupState, error)
 	InstallMissing(ctx context.Context, progress func(tool string, done, total int64)) error
 	SetupFilmsDir(ctx context.Context, dir string) (string, error)
-	SetOpenSubtitles(ctx context.Context, user, pass string) error
+	SetOpenSubtitles(ctx context.Context, key, user, pass string) error
 	SkipOpenSubtitles(ctx context.Context) error
 	FinishSetup(ctx context.Context) error
 	ClearOpenSubtitles(ctx context.Context) error
@@ -106,6 +108,12 @@ type OnboardingState struct {
 	// shown as is, with this message, instead of the default.
 	FilmsDirError string `json:"films_dir_error"`
 	OpenSubtitles string `json:"opensubtitles"` // "configured", "skipped" or "missing"
+	// AskAPIKey: the user enters their own OpenSubtitles API key (this
+	// build has none); HasAPIKey: one is already stored.
+	AskAPIKey bool `json:"ask_api_key"`
+	HasAPIKey bool `json:"has_api_key"`
+	// APIKeyURL is where the API key is created.
+	APIKeyURL string `json:"api_key_url"`
 	// CanFinish: the tools are installed and the films folder usable.
 	CanFinish bool `json:"can_finish"`
 }
@@ -152,6 +160,9 @@ func view(st setup.SetupState) OnboardingState {
 		FilmsDirOK:    st.FilmsDirOK,
 		FilmsDirError: st.FilmsDirError,
 		OpenSubtitles: st.OpenSubtitles,
+		AskAPIKey:     st.AskAPIKey,
+		HasAPIKey:     st.HasAPIKey,
+		APIKeyURL:     opensubtitles.ConsumersURL,
 	}
 	if !st.FilmsDirOK && st.FilmsDirError == "" && st.DefaultFilmsDir != "" {
 		v.FilmsDir = st.DefaultFilmsDir
@@ -174,9 +185,9 @@ func view(st setup.SetupState) OnboardingState {
 	switch len(unavailable) {
 	case 0:
 	case 1:
-		v.ToolsMessage = unavailable[0] + " n'est pas encore disponible au téléchargement pour cette plateforme — installe-le puis réessaie"
+		v.ToolsMessage = unavailable[0] + " ne peut pas encore être installé automatiquement. " + tools.ManualInstall(runtime.GOOS)
 	default:
-		v.ToolsMessage = strings.Join(unavailable, " et ") + " ne sont pas encore disponibles au téléchargement pour cette plateforme — installe-les puis réessaie"
+		v.ToolsMessage = strings.Join(unavailable, " et ") + " ne peuvent pas encore être installés automatiquement (ffprobe est fourni avec ffmpeg). " + tools.ManualInstall(runtime.GOOS)
 	}
 	v.CanFinish = v.ToolsReady && st.FilmsDirOK
 	return v
@@ -245,19 +256,20 @@ func (s *Setup) ChooseFilmsDir(ctx context.Context) (string, error) {
 	return dir, nil
 }
 
-// SetOpenSubtitles checks the account with OpenSubtitles and stores it.
-// With both fields empty and an account already stored, it keeps that one.
-func (s *Setup) SetOpenSubtitles(ctx context.Context, user, pass string) error {
+// SetOpenSubtitles checks the account with OpenSubtitles and stores it, with
+// the user's own API key when given ("" keeps the current one). With every
+// field empty and an account already stored, it keeps that one.
+func (s *Setup) SetOpenSubtitles(ctx context.Context, key, user, pass string) error {
 	h, err := s.hostFor(ctx)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(user) == "" && strings.TrimSpace(pass) == "" {
+	if strings.TrimSpace(key) == "" && strings.TrimSpace(user) == "" && strings.TrimSpace(pass) == "" {
 		if st, err := h.SetupState(ctx); err == nil && st.OpenSubtitles == setup.OpenSubtitlesConfigured {
 			return nil
 		}
 	}
-	return h.SetOpenSubtitles(ctx, user, pass)
+	return h.SetOpenSubtitles(ctx, key, user, pass)
 }
 
 // Skip is « Passer » on the OpenSubtitles screen.

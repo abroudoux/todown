@@ -99,10 +99,22 @@ func New(httpClient *http.Client) (*Client, error) {
 	return c, nil
 }
 
+// ConsumersURL is where a user creates their own API key.
+const ConsumersURL = "https://www.opensubtitles.com/fr/consumers"
+
+// HasAppKey reports whether this build carries the app's own API key; when
+// it does not, each user enters their own.
+func HasAppKey() bool { return AppAPIKey != "" }
+
 // CheckLogin logs in with user and pass to check them (ErrBadLogin when
 // rejected), using the API key of New.
 func CheckLogin(httpClient *http.Client, user, pass string) error {
-	key := apiKey()
+	return CheckLoginWithKey(httpClient, apiKey(), user, pass)
+}
+
+// CheckLoginWithKey is CheckLogin with the given API key (one the user is
+// entering, not stored yet).
+func CheckLoginWithKey(httpClient *http.Client, key, user, pass string) error {
 	if key == "" {
 		return ErrNoAPIKey
 	}
@@ -340,7 +352,7 @@ func (c *Client) do(method, path string, in, out any) error {
 		}
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			return fmt.Errorf("OpenSubtitles refuse l'accès (%s): vérifie la clé API et les identifiants", resp.Status)
+			return &QuotaError{ResetAt: time.Now().Add(quotaWait), Message: msg, Refused: true}
 		case 406, http.StatusTooManyRequests:
 			return quotaError(resp.StatusCode, data, msg)
 		}
@@ -352,15 +364,29 @@ func (c *Client) do(method, path string, in, out any) error {
 	return nil
 }
 
-// QuotaError means the download quota is used up; downloads work again
-// after ResetAt.
+// QuotaError means OpenSubtitles does not serve subtitles for now: the quota
+// is used up, or access is refused (Refused). The film waits and is tried
+// again after ResetAt, rather than being made without subtitles.
 type QuotaError struct {
 	ResetAt time.Time
 	Message string
+	Refused bool // 401/403: OpenSubtitles also answers it when it throttles
 }
 
+// quotaWait is how long a film waits when OpenSubtitles gives no reset time
+// (access refused, unknown quota answer): its daily quota resets in 24h.
+const quotaWait = 24 * time.Hour
+
 func (e *QuotaError) Error() string {
-	return fmt.Sprintf("quota OpenSubtitles atteint, réinitialisation à %s", e.ResetAt.Local().Format("15h04 (02/01)"))
+	at := e.ResetAt.Local().Format("15h04 (02/01)")
+	if e.Refused {
+		why := ""
+		if e.Message != "" {
+			why = " : " + e.Message
+		}
+		return fmt.Sprintf("OpenSubtitles refuse l'accès%s, nouvel essai à %s (si ça dure, vérifie la clé API et les identifiants)", why, at)
+	}
+	return fmt.Sprintf("quota OpenSubtitles atteint, réinitialisation à %s", at)
 }
 
 // quotaError builds a QuotaError from a 406 (daily quota: reset_time_utc)
@@ -376,7 +402,7 @@ func quotaError(status int, data []byte, msg string) *QuotaError {
 	case status == http.StatusTooManyRequests:
 		return &QuotaError{ResetAt: time.Now().Add(time.Minute), Message: msg}
 	}
-	return &QuotaError{ResetAt: time.Now().Add(time.Hour), Message: msg} // unknown: retry hourly
+	return &QuotaError{ResetAt: time.Now().Add(quotaWait), Message: msg} // unknown: wait for the daily reset
 }
 
 // Hash computes the OpenSubtitles movie hash: file size + 64-bit sums of the

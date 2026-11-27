@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -66,7 +67,7 @@ func (f *fakeHost) SetupFilmsDir(_ context.Context, dir string) (string, error) 
 	return dir, nil
 }
 
-func (f *fakeHost) SetOpenSubtitles(_ context.Context, user, pass string) error {
+func (f *fakeHost) SetOpenSubtitles(_ context.Context, _, user, pass string) error {
 	if pass != "bon" {
 		return errors.New("identifiant ou mot de passe OpenSubtitles incorrect")
 	}
@@ -205,14 +206,14 @@ func TestStateTools(t *testing.T) {
 	// ffmpeg is missing and not published yet for this platform.
 	h.state.Tools[0].Installable = false
 	st, _ = s.State(ctx)
-	want := "ffmpeg n'est pas encore disponible au téléchargement pour cette plateforme — installe-le puis réessaie"
+	want := "ffmpeg ne peut pas encore être installé automatiquement. " + tools.ManualInstall(runtime.GOOS)
 	if st.CanInstall || st.ToolsMessage != want || st.Tools[0].Status != ToolUnavailable {
 		t.Fatalf("CanInstall=%v message=%q", st.CanInstall, st.ToolsMessage)
 	}
 	h.state.Tools[1].Installed = false
 	h.state.Tools[1].Installable = false
 	st, _ = s.State(ctx)
-	if !strings.HasPrefix(st.ToolsMessage, "ffmpeg et ffprobe ne sont pas encore disponibles") || !strings.Contains(st.ToolsMessage, "installe-les") {
+	if !strings.HasPrefix(st.ToolsMessage, "ffmpeg et ffprobe ne peuvent pas encore être installés") || !strings.Contains(st.ToolsMessage, "Réessayer") {
 		t.Fatalf("message: %q", st.ToolsMessage)
 	}
 }
@@ -296,23 +297,23 @@ func TestOpenSubtitlesOptional(t *testing.T) {
 	ctx := context.Background()
 	h := fresh()
 	s, _ := newSetup(h)
-	if err := s.SetOpenSubtitles(ctx, "moi", "faux"); err == nil {
+	if err := s.SetOpenSubtitles(ctx, "", "moi", "faux"); err == nil {
 		t.Fatal("mauvais mot de passe accepté")
 	}
 	// Empty fields without an account: checked by the host (refused).
-	if err := s.SetOpenSubtitles(ctx, "", ""); err == nil {
+	if err := s.SetOpenSubtitles(ctx, "", "", ""); err == nil {
 		t.Fatal("champs vides acceptés sans compte")
 	}
 	// Empty fields with an account already stored: keep it and go on.
 	h.state.OpenSubtitles = setup.OpenSubtitlesConfigured
-	if err := s.SetOpenSubtitles(ctx, " ", ""); err != nil {
+	if err := s.SetOpenSubtitles(ctx, "", " ", ""); err != nil {
 		t.Fatalf("compte déjà configuré, champs vides: %v", err)
 	}
 	h.state.OpenSubtitles = setup.OpenSubtitlesMissing
 	if err := s.Skip(ctx); err != nil || !h.skipped {
 		t.Fatalf("Passer: %v", err)
 	}
-	if err := s.SetOpenSubtitles(ctx, "moi", "bon"); err != nil {
+	if err := s.SetOpenSubtitles(ctx, "", "moi", "bon"); err != nil {
 		t.Fatal(err)
 	}
 }

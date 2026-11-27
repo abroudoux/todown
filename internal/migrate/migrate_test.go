@@ -584,6 +584,12 @@ func TestDevBuildsDoNotMigrate(t *testing.T) {
 		{"release", "1.2.0", "", "", true},
 		{"release refusée", "1.2.0", "", "1", false},
 		{"dev forcé mais refusé", "dev", "1", "1", false},
+		{"snapshot goreleaser", "0.0.1-dev+abc1234", "", "", false},
+		{"pré-version", "1.2.0-rc.1", "", "", false},
+		{"build local", "0.1.0-dev.1764250000", "", "", false},
+		{"git describe", "1.2.0-4-gabc1234", "", "", false},
+		{"release avec v", "v1.2.0", "", "", true},
+		{"build local forcé", "0.1.0-dev.1764250000", "1", "", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

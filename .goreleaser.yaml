@@ -1,0 +1,71 @@
+# The todown CLI alone: one self-contained binary per platform, cross-compiled
+# without cgo, in todown_<version>_<os>_<arch>.tar.gz (.zip for Windows), plus
+# SHA256SUMS. The desktop app is packaged by .github/workflows/release.yml.
+#
+# Local check (nothing is published):
+#   goreleaser check
+#   goreleaser build --snapshot --clean          # the 5 binaries, in dist/
+#   goreleaser release --snapshot --clean        # + archives and SHA256SUMS
+# In CI (release.yml), on a v* tag: goreleaser release --clean --skip=publish,
+# then the release job publishes the archives with the app's packages.
+#
+# OPENSUBTITLES_APP_KEY (the app's OpenSubtitles key, a CI secret) is injected
+# when set; local builds leave it empty.
+version: 2
+
+project_name: todown
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: todown
+    main: ./cmd/todown
+    binary: todown
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+      - -buildvcs=false
+    ldflags:
+      # The same version as the app built from the same tag (release.yml).
+      - -s -w
+      - -X github.com/abroudoux/todown/internal/version.Version={{ .Version }}
+      - -X github.com/abroudoux/todown/internal/opensubtitles.AppAPIKey={{ .Env.OPENSUBTITLES_APP_KEY }}
+    targets:
+      - darwin_arm64
+      - darwin_amd64
+      - windows_amd64
+      - linux_amd64
+      - linux_arm64
+
+env:
+  - OPENSUBTITLES_APP_KEY={{ if index .Env "OPENSUBTITLES_APP_KEY" }}{{ .Env.OPENSUBTITLES_APP_KEY }}{{ end }}
+
+archives:
+  - id: todown
+    ids: [todown]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - THIRD_PARTY_NOTICES.txt
+      - src: docs/installation.md
+        dst: INSTALLATION.md
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-dev+{{ .ShortCommit }}"
+
+changelog:
+  disable: true
+
+release:
+  # Published by the release job of release.yml, with the app's packages.
+  disable: true

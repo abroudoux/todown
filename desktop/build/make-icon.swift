@@ -1,10 +1,19 @@
-// Draws the todown app icon: an electric-orange elephant on black, as a 1024 px PNG.
-// Usage: make-icon <output.png>
+// Draws the todown icons, as PNG files:
+//   make-icon <output.png>                the app icon: an electric-orange elephant
+//                                         on black, 1024 px
+//   make-icon tray <output.png>           the tray icon (Windows, Linux): the orange
+//                                         elephant alone, on transparent, 64 px
+//   make-icon tray-template <output.png>  the macOS menu bar icon: the elephant as
+//                                         a black template (alpha only), 64 px
+// The generated files are committed (desktop/build/README.md): CI needs no Swift.
 import AppKit
 import CoreGraphics
 
-let S: CGFloat = 1024
-let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "icon.png"
+let args = Array(CommandLine.arguments.dropFirst())
+let mode = args.count > 1 ? args[0] : "app"
+let out = args.last ?? "icon.png"
+guard ["app", "tray", "tray-template"].contains(mode) else { fatalError("mode inconnu : \(mode)") }
+let S: CGFloat = mode == "app" ? 1024 : 64
 let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
 func color(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
@@ -26,14 +35,24 @@ else { fatalError("contexte") }
 ctx.translateBy(x: 0, y: S)
 ctx.scaleBy(x: 1, y: -1)
 
+// The tray icons show the elephant alone: the drawing below (in the 1024 px
+// space of the app icon) is cropped to its silhouette, a 680 px square.
+if mode != "app" {
+    let crop = CGRect(x: 200, y: 192, width: 680, height: 680)
+    ctx.scaleBy(x: S / crop.width, y: S / crop.height)
+    ctx.translateBy(x: -crop.minX, y: -crop.minY)
+}
+
 // MARK: Tile (macOS icon grid: 824 px rounded square)
 
 let tile = CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 186, cornerHeight: 186, transform: nil)
 ctx.saveGState()
-ctx.addPath(tile)
-ctx.clip()
-ctx.drawLinearGradient(CGGradient(colorsSpace: rgb, colors: [bgTop, bgBottom] as CFArray, locations: [0, 1])!,
-                       start: CGPoint(x: 512, y: 100), end: CGPoint(x: 512, y: 924), options: [])
+if mode == "app" {
+    ctx.addPath(tile)
+    ctx.clip()
+    ctx.drawLinearGradient(CGGradient(colorsSpace: rgb, colors: [bgTop, bgBottom] as CFArray, locations: [0, 1])!,
+                           start: CGPoint(x: 512, y: 100), end: CGPoint(x: 512, y: 924), options: [])
+}
 
 // MARK: Elephant silhouette (facing left), built from overlapping parts
 
@@ -80,18 +99,23 @@ parts.append(ear)
 
 // One layer: solid union -> gradient on top (sourceIn) -> cut ear outline and eye.
 // The layer gets a single electric glow.
+// The template is black only: macOS tints it for the menu bar.
 ctx.saveGState()
-ctx.setShadow(offset: .zero, blur: 70, color: color(0xFF5A00, 0.6))
+if mode == "app" {
+    ctx.setShadow(offset: .zero, blur: 70, color: color(0xFF5A00, 0.6))
+}
 ctx.beginTransparencyLayer(auxiliaryInfo: nil)
 
-ctx.setFillColor(electricBottom)
+ctx.setFillColor(mode == "tray-template" ? color(0x000000) : electricBottom)
 for p in parts {
     ctx.addPath(p)
     ctx.fillPath()
 }
-ctx.setBlendMode(.sourceIn)
-ctx.drawLinearGradient(CGGradient(colorsSpace: rgb, colors: [electricTop, electricBottom] as CFArray, locations: [0, 1])!,
-                       start: CGPoint(x: 512, y: 280), end: CGPoint(x: 512, y: 780), options: [])
+if mode != "tray-template" {
+    ctx.setBlendMode(.sourceIn)
+    ctx.drawLinearGradient(CGGradient(colorsSpace: rgb, colors: [electricTop, electricBottom] as CFArray, locations: [0, 1])!,
+                           start: CGPoint(x: 512, y: 280), end: CGPoint(x: 512, y: 780), options: [])
+}
 
 ctx.setBlendMode(.destinationOut)
 ctx.addPath(ear)
@@ -103,13 +127,15 @@ ctx.fillEllipse(in: CGRect(x: 334, y: 398, width: 34, height: 34))
 ctx.endTransparencyLayer()
 ctx.restoreGState()
 
-// Tusk.
-let tusk = CGMutablePath()
-tusk.move(to: CGPoint(x: 322, y: 548))
-tusk.addCurve(to: CGPoint(x: 226, y: 560), control1: CGPoint(x: 296, y: 578), control2: CGPoint(x: 252, y: 584))
-ctx.addPath(stroked(tusk, 22))
-ctx.setFillColor(color(0xFFF4E8))
-ctx.fillPath()
+// Tusk (the template has none: it would be a black stroke on black).
+if mode != "tray-template" {
+    let tusk = CGMutablePath()
+    tusk.move(to: CGPoint(x: 322, y: 548))
+    tusk.addCurve(to: CGPoint(x: 226, y: 560), control1: CGPoint(x: 296, y: 578), control2: CGPoint(x: 252, y: 584))
+    ctx.addPath(stroked(tusk, 22))
+    ctx.setFillColor(color(0xFFF4E8))
+    ctx.fillPath()
+}
 
 ctx.restoreGState()
 

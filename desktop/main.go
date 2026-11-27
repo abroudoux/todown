@@ -1,18 +1,20 @@
-// Command todown-desktop is the desktop app of todown (Wails). It is a
-// client of the todown host (todown __serve), which it starts from the
-// todown program shipped next to it.
+// Command todown is the desktop app of todown (Wails) and, in the same
+// binary, its command line: the app is a client of the todown host, which
+// it starts as « todown __serve » from its own executable.
 package main
 
 import (
 	"context"
 	"embed"
 	"log"
+	"os"
 	"runtime"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
-	"github.com/wailsapp/wails/v3/pkg/icons"
 
+	"github.com/abroudoux/todown/internal/cli"
 	"github.com/abroudoux/todown/internal/client"
 	"github.com/abroudoux/todown/internal/migrate"
 	"github.com/abroudoux/todown/internal/version"
@@ -39,15 +41,18 @@ func init() {
 const QuitLabel = "Quitter (les téléchargements en cours continuent)"
 
 func main() {
-	// The host is the todown program shipped with the app, never the app
-	// itself. An older host (or a dev build) is replaced by the one shipped
-	// with this app; a newer one is kept.
-	client.RequireVersion = version.Version
-	if exe, err := client.BundledHost(); err == nil {
-		client.HostExe = exe
-	} else {
-		client.StartHost = func() error { return err }
+	// One binary: with arguments it is the todown command line (the host
+	// runs as « todown __serve »), without it is the app.
+	if args := cliArgs(os.Args[1:]); len(args) > 0 {
+		os.Exit(cli.Run(args))
 	}
+	// Built from its sources and they changed: rebuild, open the new one.
+	if selfUpdate() {
+		return
+	}
+	// The host is this same binary (client.HostExe empty). An older host (or
+	// a dev build) is replaced by this one; a newer one is kept.
+	client.RequireVersion = version.Version
 	// An older todown (CLI, launchd agents) is taken over once, in the
 	// background, before the host is reached (onboarding included). When the
 	// old state cannot be moved, the host is not started: the app shows why.
@@ -83,6 +88,7 @@ func main() {
 	app = application.New(application.Options{
 		Name:        "todown",
 		Description: "Télécharge les films d'une liste Letterboxd, avec sous-titres.",
+		Icon:        appIcon,
 		Services: []application.Service{
 			application.NewService(setupService),
 			application.NewService(todownService),
@@ -185,9 +191,9 @@ func main() {
 	// Icon in the menu bar (notification area on Windows and Linux).
 	tray := app.SystemTray.New()
 	if runtime.GOOS == "darwin" {
-		tray.SetTemplateIcon(icons.SystrayMacTemplate)
+		tray.SetTemplateIcon(trayTemplateIcon)
 	} else {
-		tray.SetIcon(icons.SystrayLight)
+		tray.SetIcon(trayIcon)
 		tray.OnClick(showMain)
 	}
 	tray.SetTooltip("todown")
@@ -219,4 +225,20 @@ func hideOnClose(w *application.WebviewWindow) {
 		e.Cancel()
 		w.Hide()
 	})
+}
+
+// cliArgs returns the command-line arguments, without those macOS adds when
+// it opens an app (-psn_…, or -NSDocumentRevisionsDebugMode YES from Xcode).
+func cliArgs(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case strings.HasPrefix(a, "-psn_"):
+		case strings.HasPrefix(a, "-NS") || strings.HasPrefix(a, "-Apple"):
+			i++ // its value
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
 }
