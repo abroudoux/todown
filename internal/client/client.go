@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -224,37 +223,8 @@ func (c *Client) stopHost(ctx context.Context) error {
 }
 
 // HostExe is the todown executable Spawn starts; "" means this executable
-// (the CLI is its own host). The desktop app sets it to BundledHost().
+// (the CLI and the desktop app are their own host: one binary).
 var HostExe string
-
-// BundledHost finds the todown CLI shipped with the desktop app:
-// $TODOWN_HOST_EXE when set, else todown (todown.exe) next to this
-// executable — Contents/MacOS in the .app on macOS.
-func BundledHost() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if p, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = p
-	}
-	return bundledHost(exe)
-}
-
-func bundledHost(exe string) (string, error) {
-	p := os.Getenv("TODOWN_HOST_EXE")
-	if p == "" {
-		name := "todown"
-		if runtime.GOOS == "windows" {
-			name += ".exe"
-		}
-		p = filepath.Join(filepath.Dir(exe), name)
-	}
-	if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
-		return "", fmt.Errorf("programme todown introuvable (%s) : réinstalle l'app", p)
-	}
-	return p, nil
-}
 
 // Spawn starts `todown __serve` (HostExe, or this executable) in the
 // background, detached from the terminal, its output going to todown.log.

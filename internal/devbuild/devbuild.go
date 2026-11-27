@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/abroudoux/todown/internal/paths"
@@ -43,36 +44,36 @@ func SetSourceDir(dir string) error {
 	return os.WriteFile(sourceFile(), []byte(dir+"\n"), 0o644)
 }
 
-// Fingerprint identifies the state of the sources in dir (a git checkout):
-// the commit, the uncommitted changes and the new files not ignored.
+// Fingerprint identifies the content of the sources in dir (a git
+// checkout): every file git tracks or would track (not ignored), as it is on
+// disk, build/ (the binaries, kept in the repository) aside. Committing does
+// not change it, editing a file does.
 func Fingerprint(dir string) (string, error) {
+	list, err := git(dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	if err != nil {
+		return "", err
+	}
+	var names []string
+	for _, n := range strings.Split(string(list), "\x00") {
+		if n != "" && !strings.HasPrefix(n, "build/") {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	names = slices.Compact(names) // tracked files appear once per stage
 	h := sha256.New()
-	head, err := git(dir, "rev-parse", "HEAD")
-	if err != nil {
-		return "", err
-	}
-	h.Write(head)
-	diff, err := git(dir, "diff", "HEAD", "--binary")
-	if err != nil {
-		return "", err
-	}
-	h.Write(diff)
-	others, err := git(dir, "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
-		return "", err
-	}
-	for _, name := range bytes.Split(others, []byte{0}) {
-		if len(name) == 0 {
-			continue
-		}
-		h.Write(name)
-		h.Write([]byte{0})
-		f, err := os.Open(filepath.Join(dir, string(name)))
+	for _, n := range names {
+		f, err := os.Open(filepath.Join(dir, n))
 		if err != nil {
-			continue // removed meanwhile
+			continue // deleted, not committed yet
 		}
-		io.Copy(h, f)
+		fh := sha256.New()
+		_, err = io.Copy(fh, f)
 		f.Close()
+		if err != nil {
+			continue // a folder (submodule) or unreadable
+		}
+		fmt.Fprintf(h, "%s\x00%x\n", n, fh.Sum(nil))
 	}
 	return hex.EncodeToString(h.Sum(nil))[:16], nil
 }

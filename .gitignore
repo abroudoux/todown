@@ -6,7 +6,7 @@ desktop/frontend/node_modules/
 desktop/.task/
 /todown
 /dist/
-/build/
+/build/.tmp/
 desktop/*.syso
 
 # secrets et fichiers locaux
@@ -21,4 +21,3 @@ desktop/*.syso
 # archives ffmpeg locales
 /dist-tools/
 /.build-ffmpeg/
-dist-test/

@@ -1,11 +1,10 @@
 # Build of the desktop app (wails3 build / wails3 package / wails3 dev).
-# The app is a client of the todown host: the todown CLI is built too and
-# shipped next to the app (Contents/MacOS/todown in the .app on macOS,
-# todown.exe next to todown-desktop.exe on Windows, same folder on Linux).
+# One binary: the app is also the todown command line and the host it
+# starts (todown __serve). The files to give are made by scripts/build.sh.
 version: '3'
 
 vars:
-  APP_NAME: todown-desktop
+  APP_NAME: todown
   BIN_DIR: build/bin
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
   EXE: '{{if eq OS "windows"}}.exe{{end}}'
@@ -43,21 +42,11 @@ tasks:
     cmds:
       - npm run {{if eq .DEV "true"}}build:dev{{else}}build{{end}}
 
-  # The todown CLI, which runs the host (todown __serve). It needs no cgo.
-  host:
-    dir: ..
-    env:
-      CGO_ENABLED: '0'
-    cmds:
-      - go build {{.BUILD_FLAGS}} -o "desktop/{{.BIN_DIR}}/todown{{.EXE}}" ./cmd/todown
-
   build:
-    summary: Builds todown-desktop and todown into build/bin
+    summary: Builds the app into build/bin (it is also the CLI and the host)
     deps:
       - task: frontend
         vars: {DEV: '{{.DEV}}'}
-      - task: host
-        vars: {DEV: '{{.DEV}}', VERSION: '{{.VERSION}}'}
     cmds:
       - go build {{.BUILD_FLAGS}} -o "{{.BIN_DIR}}/{{.APP_NAME}}{{.EXE}}" .
 
@@ -67,7 +56,7 @@ tasks:
       - bash ../scripts/build.sh
 
   run:
-    summary: Runs the dev build (wails3 dev); the host is the todown next to it
+    summary: Runs the dev build (wails3 dev); it starts itself as the host
     cmds:
       - '"{{.BIN_DIR}}/{{.APP_NAME}}{{.EXE}}"'
 

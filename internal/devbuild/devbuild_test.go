@@ -19,8 +19,10 @@ func run(t *testing.T, dir string, args ...string) {
 func TestFingerprintFollowsChanges(t *testing.T) {
 	dir := t.TempDir()
 	run(t, dir, "init", "-q")
-	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("build/\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*.log\n"), 0o644)
 	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "build"), 0o755)
+	os.WriteFile(filepath.Join(dir, "build", "todown.exe"), []byte("v1"), 0o644)
 	run(t, dir, "add", ".")
 	run(t, dir, "commit", "-qm", "un")
 
@@ -36,10 +38,25 @@ func TestFingerprintFollowsChanges(t *testing.T) {
 	if fp() != base {
 		t.Fatal("empreinte instable")
 	}
-	os.MkdirAll(filepath.Join(dir, "build"), 0o755)
-	os.WriteFile(filepath.Join(dir, "build", "todown.exe"), []byte("x"), 0o644)
+	// The binaries in build/ (kept in the repository) and ignored files are
+	// not sources.
+	os.WriteFile(filepath.Join(dir, "build", "todown.exe"), []byte("v2"), 0o644)
+	os.WriteFile(filepath.Join(dir, "build", "todown.app"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(dir, "build.log"), []byte("x"), 0o644)
 	if fp() != base {
-		t.Fatal("un fichier ignoré change l'empreinte")
+		t.Fatal("build/ ou un fichier ignoré change l'empreinte")
+	}
+	run(t, dir, "add", "build")
+	run(t, dir, "commit", "-qm", "binaires")
+	if fp() != base {
+		t.Fatal("commiter les binaires change l'empreinte")
+	}
+	// Built with uncommitted changes, then committed: same content.
+	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a // v2\n"), 0o644)
+	built := fp()
+	run(t, dir, "commit", "-qam", "v2")
+	if fp() != built {
+		t.Fatal("commiter les sources déjà compilées change l'empreinte")
 	}
 	os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a // modifié\n"), 0o644)
 	edited := fp()

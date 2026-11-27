@@ -18,7 +18,7 @@ Téléchargeur de films : lien Letterboxd (film ou liste) → YTS → torrent �
 - Tests : `go test ./...` · formatage : `gofmt -l .` doit être vide · `go vet ./...`
 - Module racine sans cgo : `CGO_ENABLED=0 go test ./...` et `CGO_ENABLED=0 go build ./cmd/todown`.
 - Tests de l'app : `cd desktop && CGO_ENABLED=1 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk go test .`
-- Construction : `scripts/build.sh` → `build/todown.app` (macOS) et `build/todown.exe` (Windows), un binaire chacun, à donner tels quels. Version : `VERSION` + `-dev.<horodatage>`.
+- Construction : `scripts/build.sh` → `build/todown.app` (macOS) et `build/todown.exe` (Windows), un binaire chacun, à donner tels quels. Ils sont commités dans le dépôt (`build/`, hors empreinte des sources). Version : `VERSION` + `-dev.<horodatage>`.
 - `scripts/build.sh --install` : construit puis installe l'app dans `~/Applications` et la commande dans `~/.local/bin`. L'app installée ainsi se recompile toute seule au lancement quand le code a changé (`internal/devbuild`, journal dans `~/Library/Application Support/todown/build.log`).
 - Migration : seule une version publiée exacte (`1.2.3`) migre. `TODOWN_MIGRATE=1` la force, `TODOWN_NO_MIGRATE=1` la désactive.
 - Ne jamais lancer un binaire de test (agent, test manuel) sur le vrai HOME sans `TODOWN_NO_MIGRATE=1` : l'état de `~/Library/Application Support/todown` est celui du todown quotidien.
