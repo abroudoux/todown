@@ -76,6 +76,21 @@ func TestRetryPutsFailedBack(t *testing.T) {
 	}
 }
 
+func TestRetryReleasesFilmsWaitingForSubtitles(t *testing.T) {
+	isolate(t)
+	c, _, _ := newTest(t, newFakeEngine())
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Prêt-à-porter"})
+	jobs.Wait("aaaa", time.Now().Add(24*time.Hour), "OpenSubtitles refuse l'accès")
+	jobs.Add(jobs.Job{Hash: "bbbb", Title: "Faces"}) // in progress: untouched
+	n, err := c.Retry()
+	if err != nil || n != 1 {
+		t.Fatalf("Retry = %d, %v", n, err)
+	}
+	if j := job(t, "aaaa"); j.State != jobs.Pending || !j.RetryAt.IsZero() || j.Error != "" {
+		t.Fatalf("job = %+v", j)
+	}
+}
+
 func TestBusyIgnoresPausedFilms(t *testing.T) {
 	isolate(t)
 	fe := newFakeEngine()

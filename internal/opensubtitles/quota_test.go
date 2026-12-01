@@ -57,3 +57,35 @@ func TestUnauthorizedWaitsInsteadOfSkipping(t *testing.T) {
 		}
 	}
 }
+
+// OpenSubtitles may require the login token for the search too: the client
+// logs in before searching (else 401 "missing token" made films wait forever).
+func TestSearchLogsInFirst(t *testing.T) {
+	logins := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login":
+			logins++
+			w.Write([]byte(`{"token":"jeton"}`))
+		case "/subtitles":
+			if r.Header.Get("Authorization") != "Bearer jeton" {
+				w.WriteHeader(http.StatusUnauthorized)
+				w.Write([]byte(`{"message":"missing token"}`))
+				return
+			}
+			w.Write([]byte(`{"data":[]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: srv.Client(), APIKey: "k", Username: "moi", Password: "pw", base: srv.URL}
+	for range 2 {
+		if _, err := c.Search(Query{IMDbID: "tt0110907", Language: "fr"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if logins != 1 {
+		t.Fatalf("%d connexions, attendu 1", logins)
+	}
+}

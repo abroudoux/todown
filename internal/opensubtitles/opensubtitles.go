@@ -184,6 +184,7 @@ type searchResponse struct {
 
 // Search returns subtitles for q, best candidates first.
 func (c *Client) Search(q Query) ([]Subtitle, error) {
+	c.ensureLogin() // OpenSubtitles may require the token to search too
 	v := url.Values{}
 	v.Set("languages", q.Language)
 	v.Set("type", "movie")
@@ -207,6 +208,9 @@ func (c *Client) Search(q Query) ([]Subtitle, error) {
 
 	var sr searchResponse
 	if err := c.do(http.MethodGet, "/subtitles?"+v.Encode(), nil, &sr); err != nil {
+		if c.LoginErr != nil {
+			return nil, fmt.Errorf("%w (et %v)", err, c.LoginErr)
+		}
 		return nil, err
 	}
 
@@ -257,11 +261,7 @@ func rank(s Subtitle) int {
 
 // Download fetches the subtitle file content (SRT, UTF-8).
 func (c *Client) Download(s Subtitle) ([]byte, error) {
-	if c.token == "" && c.Username != "" && c.LoginErr == nil {
-		// A failed login is not fatal: the API key alone allows a few
-		// anonymous downloads per day.
-		c.LoginErr = c.login()
-	}
+	c.ensureLogin()
 
 	var dr struct {
 		Link      string `json:"link"`
@@ -288,6 +288,15 @@ func (c *Client) Download(s Subtitle) ([]byte, error) {
 		return nil, fmt.Errorf("téléchargement du sous-titre: %s", resp.Status)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 5<<20))
+}
+
+// ensureLogin logs in once, with the account when there is one. A failed
+// login is not fatal: the API key alone allows a few anonymous requests;
+// LoginErr says why, next to the error of a refused request.
+func (c *Client) ensureLogin() {
+	if c.token == "" && c.Username != "" && c.LoginErr == nil {
+		c.LoginErr = c.login()
+	}
 }
 
 func (c *Client) login() error {

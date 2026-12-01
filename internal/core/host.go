@@ -66,13 +66,18 @@ func (c *Core) Busy() bool {
 	return false
 }
 
-// Retry puts the failed films back in the queue. It returns how many.
+// Retry puts the failed films back in the queue, and lets the films waiting
+// for subtitles (quota, refusal) try again now. It returns how many.
 func (c *Core) Retry() (int, error) {
 	n := 0
 	err := jobs.Update(func(l []jobs.Job) ([]jobs.Job, error) {
 		for i := range l {
-			if l[i].State == jobs.Failed {
+			switch {
+			case l[i].State == jobs.Failed:
 				l[i].State, l[i].Error, l[i].Updated = jobs.Pending, "", time.Now()
+				n++
+			case l[i].State == jobs.Pending && !l[i].RetryAt.IsZero():
+				l[i].RetryAt, l[i].Error, l[i].Updated = time.Time{}, "", time.Now()
 				n++
 			}
 		}
