@@ -36,8 +36,18 @@ export function Install(): $CancellablePromise<void> {
 }
 
 /**
- * Later is « Plus tard »: the automatic check no longer offers version.
+ * Later is « Plus tard »: the automatic check no longer offers version,
+ * and it is no longer pending.
  */
 export function Later(version: string): $CancellablePromise<void> {
     return $Call.ByID(39393892, version);
+}
+
+/**
+ * Pending is the offer waiting for an answer, nil when there is none or it
+ * was put off with « Plus tard ». The main window asks for it when it is
+ * loaded, shown or focused.
+ */
+export function Pending(): $CancellablePromise<$models.UpdateOffer | null> {
+    return $Call.ByID(1058237973);
 }

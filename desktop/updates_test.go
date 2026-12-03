@@ -234,7 +234,11 @@ func TestInstallNotWritableOpensDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := u.Install(context.Background())
-	if err == nil || err.Error() != "Le dossier de todown n'est pas modifiable : le fichier est ouvert, glisse todown dans Applications." {
+	want := "Le dossier de todown n'est pas modifiable : le fichier est ouvert, glisse todown dans Applications."
+	if runtime.GOOS != "darwin" {
+		want = "Le dossier de todown n'est pas modifiable : la nouvelle version est dans le dossier ouvert, remplace todown par celle-ci."
+	}
+	if err == nil || err.Error() != want {
 		t.Fatalf("err = %v", err)
 	}
 	if len(a.opened) != 1 || a.quits != 0 {
@@ -252,5 +256,55 @@ func TestInstallWithoutOfferFails(t *testing.T) {
 	u.install = func(string, string) (func() error, error) { return nil, errors.New("unexpected") }
 	if err := u.Install(context.Background()); err == nil || a.quits != 0 {
 		t.Fatalf("err %v, quits %d", err, a.quits)
+	}
+}
+
+func TestPendingKeepsAutomaticOfferUntilLater(t *testing.T) {
+	isolateHome(t)
+	withVersion(t, "0.1.0")
+	releaseServer(t, 200, "v0.2.0")
+	u := newTestUpdates(t, &fakeUpdateApp{})
+	if p := u.Pending(); p != nil {
+		t.Fatalf("before any check: %+v", p)
+	}
+	u.check(context.Background())
+	if p := u.Pending(); p == nil || p.Version != "0.2.0" || p.Title != "todown 0.2.0 est disponible" {
+		t.Fatalf("after the check: %+v", p)
+	}
+	if err := u.Later("0.2.0"); err != nil {
+		t.Fatal(err)
+	}
+	if p := u.Pending(); p != nil {
+		t.Fatalf("after Later: %+v", p)
+	}
+}
+
+func TestInstallRefusesSecondCall(t *testing.T) {
+	isolateHome(t)
+	withVersion(t, "0.1.0")
+	releaseServer(t, 200, "v0.2.0")
+	a := &fakeUpdateApp{}
+	u := newTestUpdates(t, a)
+	if _, err := u.Check(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	u.install = func(string, string) (func() error, error) {
+		close(entered)
+		<-release
+		return func() error { return nil }, nil
+	}
+	done := make(chan error)
+	go func() { done <- u.Install(context.Background()) }()
+	<-entered
+	if err := u.Install(context.Background()); err == nil || err.Error() != "mise à jour déjà en cours" {
+		t.Fatalf("second call: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if a.quits != 1 {
+		t.Fatalf("quits %d", a.quits)
 	}
 }

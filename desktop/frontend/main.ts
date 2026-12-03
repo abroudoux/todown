@@ -754,6 +754,9 @@ Events.On(MenuDeleteSelection, () => {
 
 let offer: Offer | null = null;
 let updating = false;
+// dismissed: the version closed with Échap (no « Plus tard »); the pending
+// offer is not shown again on focus, only by the next check.
+let dismissed = "";
 
 // renderNotes shows the release notes as text, "- " lines as a list.
 function renderNotes(notes: string) {
@@ -774,15 +777,26 @@ function renderNotes(notes: string) {
 }
 
 function showOffer(o: Offer) {
-  if (updating) return;
+  const d = $<HTMLDialogElement>("update-sheet");
+  if (updating || (d.open && offer?.version === o.version)) return;
   offer = o;
   $("update-title").textContent = o.title;
   renderNotes(o.notes);
   $("update-progress").hidden = true;
   $("update-actions").hidden = false;
   setText("update-error", "");
-  const d = $<HTMLDialogElement>("update-sheet");
   if (!d.open) d.showModal();
+}
+
+// showPending shows the offer an automatic check found while the window was
+// closed or hidden (its event reached no one).
+async function showPending() {
+  try {
+    const o = await Updates.Pending();
+    if (o && o.version !== dismissed) showOffer(o);
+  } catch {
+    // Shown again at the next focus or check.
+  }
 }
 
 $("update-later").addEventListener("click", async () => {
@@ -817,8 +831,17 @@ $("update-install").addEventListener("click", async () => {
 // No closing while it installs.
 $("update-sheet").addEventListener("cancel", (e) => {
   if (updating) e.preventDefault();
+  else if (offer) dismissed = offer.version;
 });
-Events.On(UpdateOffer, (ev) => showOffer(ev.data));
+Events.On(UpdateOffer, (ev) => {
+  dismissed = "";
+  showOffer(ev.data);
+});
+window.addEventListener("focus", () => void showPending());
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void showPending();
+});
+void showPending();
 Events.On(UpdateProgress, (ev) => {
   const p = ev.data;
   if (p.total > 0) {

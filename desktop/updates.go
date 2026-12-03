@@ -44,9 +44,15 @@ type UpdateProgress struct {
 	Total int64 `json:"total"`
 }
 
-// errNotWritableShown is Install's error when the app's folder cannot be
-// changed: the downloaded file is opened for the user to install by hand.
-var errNotWritableShown = errors.New("Le dossier de todown n'est pas modifiable : le fichier est ouvert, glisse todown dans Applications.")
+// notWritableError is Install's error when the app's folder cannot be
+// changed: the downloaded file (macOS) or its folder is opened for the user
+// to install it by hand.
+func notWritableError() error {
+	if runtime.GOOS == "darwin" {
+		return errors.New("Le dossier de todown n'est pas modifiable : le fichier est ouvert, glisse todown dans Applications.")
+	}
+	return errors.New("Le dossier de todown n'est pas modifiable : la nouvelle version est dans le dossier ouvert, remplace todown par celle-ci.")
+}
 
 // Updates is the Wails service of the updates: it checks for a newer
 // published version, offers it, downloads and installs it, then relaunches
@@ -64,8 +70,12 @@ type Updates struct {
 	exe     string
 	install func(downloaded, exe string) (func() error, error)
 
-	mu    sync.Mutex
-	offer *update.Release // the release last offered
+	mu sync.Mutex
+	// offer is the release offered and not put off with « Plus tard »: the
+	// main window asks for it (Pending) when it is shown, since the event
+	// of an automatic check may reach no visible window.
+	offer      *update.Release
+	installing bool
 }
 
 // NewUpdates builds the service; quit is called once the new version is
@@ -107,7 +117,7 @@ func (u *Updates) Check(ctx context.Context, manual bool) (*UpdateOffer, error) 
 	u.mu.Lock()
 	u.offer = &r
 	u.mu.Unlock()
-	o := &UpdateOffer{Version: r.Version, Notes: r.Notes, Title: "todown " + r.Version + " est disponible"}
+	o := offerOf(r)
 	if manual {
 		u.present(o)
 		if u.show != nil {
@@ -115,6 +125,22 @@ func (u *Updates) Check(ctx context.Context, manual bool) (*UpdateOffer, error) 
 		}
 	}
 	return o, nil
+}
+
+func offerOf(r update.Release) *UpdateOffer {
+	return &UpdateOffer{Version: r.Version, Notes: r.Notes, Title: "todown " + r.Version + " est disponible"}
+}
+
+// Pending is the offer waiting for an answer, nil when there is none or it
+// was put off with « Plus tard ». The main window asks for it when it is
+// loaded, shown or focused.
+func (u *Updates) Pending() *UpdateOffer {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.offer == nil {
+		return nil
+	}
+	return offerOf(*u.offer)
 }
 
 func (u *Updates) present(o *UpdateOffer) {
@@ -145,9 +171,18 @@ func (u *Updates) watch(ctx context.Context, first, every time.Duration) {
 	}
 }
 
-// Later is « Plus tard »: the automatic check no longer offers version.
+// Later is « Plus tard »: the automatic check no longer offers version,
+// and it is no longer pending.
 func (u *Updates) Later(version string) error {
-	return update.Skip(version)
+	if err := update.Skip(version); err != nil {
+		return err
+	}
+	u.mu.Lock()
+	if u.offer != nil && u.offer.Version == version {
+		u.offer = nil
+	}
+	u.mu.Unlock()
+	return nil
 }
 
 // Install is « Mettre à jour »: it downloads the offered version (progress
@@ -155,10 +190,22 @@ func (u *Updates) Later(version string) error {
 func (u *Updates) Install(ctx context.Context) error {
 	u.mu.Lock()
 	offer := u.offer
+	busy := u.installing
+	if offer != nil && !busy {
+		u.installing = true
+	}
 	u.mu.Unlock()
+	if busy {
+		return errors.New("mise à jour déjà en cours")
+	}
 	if offer == nil {
 		return errors.New("aucune mise à jour à installer")
 	}
+	defer func() {
+		u.mu.Lock()
+		u.installing = false
+		u.mu.Unlock()
+	}()
 	dir, err := downloadDir(u.exe)
 	if err != nil {
 		return fmt.Errorf("téléchargement impossible : %w", err)
@@ -182,7 +229,7 @@ func (u *Updates) Install(ctx context.Context) error {
 		if u.openFile != nil {
 			_ = u.openFile(open)
 		}
-		return errNotWritableShown
+		return notWritableError()
 	}
 	_ = os.RemoveAll(dir)
 	if err != nil {
