@@ -333,3 +333,18 @@ func TestClearAll(t *testing.T) {
 		t.Error("Stored après ClearAll")
 	}
 }
+
+func TestClearAllWithoutKeyring(t *testing.T) {
+	isolate(t)
+	keyring.MockInitWithError(errors.New("no secret service"))
+	t.Cleanup(keyring.MockInit)
+	if err := writeFile(fileData{User: "bob", Pass: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ClearAll(); err != nil {
+		t.Fatalf("ClearAll sans trousseau = %v, attendu nil", err)
+	}
+	if _, err := os.Stat(filePath()); !os.IsNotExist(err) {
+		t.Errorf("fichier de secrets encore là : %v", err)
+	}
+}

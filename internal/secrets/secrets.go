@@ -226,15 +226,18 @@ func Stored() bool {
 	return false
 }
 
-// ClearAll removes every secret of todown from the keyring, then the secrets
-// file. A missing entry is fine; it keeps going after a failure and returns
-// the first one.
+// ClearAll removes every secret of todown from the keyring, when one is
+// usable (otherwise nothing can be stored there), then the secrets file. A
+// missing entry is fine; it keeps going after a failure and returns the
+// first one.
 func ClearAll() error {
 	defer forgetHasKey()
 	var first error
-	for _, k := range []string{userKey, passKey, apiKey, trUser, trPass} {
-		if err := kDelete(service, k); err != nil && !errors.Is(err, keyring.ErrNotFound) && first == nil {
-			first = err
+	if _, err := kGet(service, userKey); usable(err) {
+		for _, k := range []string{userKey, passKey, apiKey, trUser, trPass} {
+			if err := kDelete(service, k); err != nil && !errors.Is(err, keyring.ErrNotFound) && first == nil {
+				first = err
+			}
 		}
 	}
 	if err := removeFile(); err != nil && first == nil {
