@@ -117,7 +117,7 @@ func CheckLoginWithKey(httpClient *http.Client, key, user, pass string) error {
 // Query describes the film we want subtitles for.
 type Query struct {
 	IMDbID    string // "tt0133093" or "0133093"
-	Title     string // used when IMDbID is empty
+	Title     string // used when IMDbID is empty; neither: by MovieHash alone
 	Year      int
 	MovieHash string // OpenSubtitles hash of the video file (optional)
 	Language  string // "en", "fr"
@@ -170,7 +170,7 @@ func (c *Client) Search(q Query) ([]Subtitle, error) {
 		if q.Year > 0 {
 			v.Set("year", strconv.Itoa(q.Year))
 		}
-	} else {
+	} else if q.MovieHash == "" {
 		return nil, fmt.Errorf("ni identifiant IMDb ni titre pour chercher les sous-titres")
 	}
 	if q.MovieHash != "" {

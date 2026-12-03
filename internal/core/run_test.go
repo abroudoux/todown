@@ -338,3 +338,30 @@ func TestReAddWhilePausedStaysPaused(t *testing.T) {
 		t.Fatalf("ajouté %+v, arrêtés %v", fe.added, fe.stopped)
 	}
 }
+
+func TestRunPassesVideosToFinish(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	c, _, _ := newTest(t, fe)
+	raw := filepath.Join(t.TempDir(), "Fanny och Alexander")
+	fe.put(engine.Torrent{Hash: "bbbb", Name: "Fanny", Path: raw, State: engine.Done, Progress: 1})
+	jobs.Add(jobs.Job{Hash: "bbbb", Title: "Fanny och Alexander", Year: 1982, OutDir: "/films", Videos: []string{"E01.mp4", "E02.mp4"}})
+
+	var got Film
+	c.finish = func(ctx context.Context, f Film) (string, error) {
+		got = f
+		return "/films/(1982) Fanny och Alexander", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c.ExitWhenIdle = true
+	if err := c.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got.Source != raw || strings.Join(got.Videos, "|") != "E01.mp4|E02.mp4" {
+		t.Fatalf("finish appelé avec %+v", got)
+	}
+	if j := job(t, "bbbb"); j.State != jobs.Done || j.Output != "/films/(1982) Fanny och Alexander" {
+		t.Fatalf("job = %+v", j)
+	}
+}
