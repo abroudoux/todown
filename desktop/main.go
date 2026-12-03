@@ -8,6 +8,7 @@ import (
 	"embed"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -47,9 +48,10 @@ const QuitLabel = "Quitter (les téléchargements en cours continuent)"
 
 func main() {
 	// One binary: with arguments it is the todown command line (the host
-	// runs as « todown __serve »), without it is the app. A todown link
-	// (Windows, Linux: the OS passes it as argument) opens the app on it.
-	startLink := deeplink.Find(os.Args[1:])
+	// runs as « todown __serve »), without it is the app. A todown link or a
+	// .torrent file (Windows, Linux: the OS passes it as argument) opens the
+	// app on it.
+	startLink := findLink(os.Args[1:], "")
 	if args := cliArgs(os.Args[1:]); startLink == "" && len(args) > 0 {
 		os.Exit(cli.Run(args))
 	}
@@ -132,7 +134,7 @@ func main() {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "com.todown.app",
 			OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
-				if l := deeplink.Find(d.Args); l != "" {
+				if l := findLink(d.Args, d.WorkingDir); l != "" {
 					links.put(l)
 				} else if showMainWindow != nil {
 					application.InvokeAsync(showMainWindow)
@@ -174,6 +176,11 @@ func main() {
 	todownService.links = links
 	app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(e *application.ApplicationEvent) {
 		links.put(e.Context().URL())
+	})
+	// « Ouvrir avec todown » on a .torrent file (macOS: an Apple event, the
+	// Info.plist declaring the type).
+	app.Event.OnApplicationEvent(events.Common.ApplicationOpenedWithFile, func(e *application.ApplicationEvent) {
+		links.put(e.Context().Filename())
 	})
 	if startLink != "" {
 		links.put(startLink)
@@ -286,8 +293,29 @@ func hideOnClose(w *application.WebviewWindow) {
 	})
 }
 
+// findLink returns the todown link or, failing that, the .torrent file
+// among args ("" when none); a relative path is taken from dir (the second
+// instance's working folder), or from this process's when dir is "".
+func findLink(args []string, dir string) string {
+	if l := deeplink.Find(args); l != "" {
+		return l
+	}
+	if dir != "" {
+		abs := make([]string, len(args))
+		for i, a := range args {
+			abs[i] = a
+			if !filepath.IsAbs(a) && !strings.Contains(a, ":") {
+				abs[i] = filepath.Join(dir, a)
+			}
+		}
+		args = abs
+	}
+	return deeplink.FindTorrent(args)
+}
+
 // cliArgs returns the command-line arguments, without those macOS adds when
-// it opens an app (-psn_…, or -NSDocumentRevisionsDebugMode YES from Xcode).
+// it opens an app (-psn_…, or -NSDocumentRevisionsDebugMode YES from Xcode)
+// and without a .torrent file opened with the app.
 func cliArgs(args []string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
@@ -295,6 +323,8 @@ func cliArgs(args []string) []string {
 		case strings.HasPrefix(a, "-psn_"):
 		case strings.HasPrefix(a, "-NS") || strings.HasPrefix(a, "-Apple"):
 			i++ // its value
+		case deeplink.FindTorrent([]string{a}) != "":
+			// A .torrent opened with the app: for the app, not a command.
 		default:
 			out = append(out, a)
 		}

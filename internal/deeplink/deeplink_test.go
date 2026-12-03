@@ -41,7 +41,7 @@ func TestFind(t *testing.T) {
 
 func TestWindowsEntries(t *testing.T) {
 	e := windowsEntries(`C:\Users\Moi\Téléchargements\todown.exe`)
-	cmd := e[len(e)-1]
+	cmd := e[3]
 	if cmd.Key != `Software\Classes\todown\shell\open\command` || cmd.Value != `"C:\Users\Moi\Téléchargements\todown.exe" "%1"` {
 		t.Fatalf("%+v", cmd)
 	}

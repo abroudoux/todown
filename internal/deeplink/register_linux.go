@@ -8,25 +8,34 @@ import (
 )
 
 // Register declares todown:// so that a click on a todown link starts exe
-// with the link as argument: a desktop entry for the scheme, made the
-// default handler with xdg-mime (written again only when it changed).
+// with the link as argument: a hidden desktop entry for the scheme, made
+// the default handler with xdg-mime, and a visible one listing todown in
+// « Ouvrir avec » for .torrent files (not made their default). Each is
+// written again only when it changed.
 func Register(exe string) error {
 	dir, err := applicationsDir()
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(dir, desktopFile)
-	entry := desktopEntry(exe)
-	if cur, err := os.ReadFile(path); err != nil || string(cur) != entry {
+	changed := false
+	for name, entry := range map[string]string{
+		desktopFile:        desktopEntry(exe),
+		torrentDesktopFile: torrentDesktopEntry(exe),
+	} {
+		path := filepath.Join(dir, name)
+		if cur, err := os.ReadFile(path); err == nil && string(cur) == entry {
+			continue
+		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 		if err := os.WriteFile(path, []byte(entry), 0o644); err != nil {
 			return err
 		}
-		if p, err := exec.LookPath("update-desktop-database"); err == nil {
-			_ = exec.Command(p, dir).Run()
-		}
+		changed = true
+	}
+	if changed {
+		updateDesktopDatabase(dir)
 	}
 	xdg, err := exec.LookPath("xdg-mime")
 	if err != nil {
@@ -37,6 +46,13 @@ func Register(exe string) error {
 		return nil
 	}
 	return exec.Command(xdg, "default", desktopFile, mime).Run()
+}
+
+// updateDesktopDatabase refreshes the MIME cache of dir, when the tool is there.
+func updateDesktopDatabase(dir string) {
+	if p, err := exec.LookPath("update-desktop-database"); err == nil {
+		_ = exec.Command(p, dir).Run()
+	}
 }
 
 // applicationsDir is the folder of the user's desktop entries.
@@ -52,33 +68,40 @@ func applicationsDir() (string, error) {
 	return filepath.Join(dir, "applications"), nil
 }
 
-// Registered returns the desktop entry declaring todown://, or "" if none.
+// Registered returns a desktop entry declaring todown:// or « Ouvrir avec
+// todown » for .torrent files, or "" if none is left.
 func Registered() string {
 	dir, err := applicationsDir()
 	if err != nil {
 		return ""
 	}
-	path := filepath.Join(dir, desktopFile)
-	if _, err := os.Stat(path); err != nil {
-		return ""
+	for _, name := range []string{desktopFile, torrentDesktopFile} {
+		path := filepath.Join(dir, name)
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
 	}
-	return path
+	return ""
 }
 
-// Unregister removes the desktop entry declaring todown://.
+// Unregister removes the desktop entries declaring todown:// and .torrent
+// files.
 func Unregister() error {
 	dir, err := applicationsDir()
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(filepath.Join(dir, desktopFile)); err != nil {
-		if os.IsNotExist(err) {
-			return nil
+	removed := false
+	for _, name := range []string{desktopFile, torrentDesktopFile} {
+		err := os.Remove(filepath.Join(dir, name))
+		if err == nil {
+			removed = true
+		} else if !os.IsNotExist(err) {
+			return err
 		}
-		return err
 	}
-	if p, err := exec.LookPath("update-desktop-database"); err == nil {
-		_ = exec.Command(p, dir).Run()
+	if removed {
+		updateDesktopDatabase(dir)
 	}
 	return nil
 }
