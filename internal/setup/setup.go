@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -43,7 +42,7 @@ type SetupState struct {
 	// OpenSubtitlesUser is the stored username (never the password).
 	OpenSubtitlesUser string `json:"opensubtitles_user,omitempty"`
 	// OpenSubtitlesStorage is where the account is (or would be) kept:
-	// "keyring", "file" (no usable keyring) or "env" (environment variables).
+	// "keyring", or "file" (no usable keyring).
 	OpenSubtitlesStorage string `json:"opensubtitles_storage"`
 	// PersonalAPIKey: a personal OpenSubtitles API key is stored (taken over
 	// from an older todown); it is used instead of the app's own key.
@@ -79,11 +78,7 @@ func State() SetupState {
 		AskAPIKey:       !opensubtitles.HasAppKey(),
 		HasAPIKey:       opensubtitles.HasAPIKey(),
 	}
-	if u := os.Getenv("OPENSUBTITLES_USERNAME"); u != "" {
-		s.OpenSubtitlesUser, s.OpenSubtitlesStorage = u, "env"
-	} else {
-		s.OpenSubtitlesUser, s.OpenSubtitlesStorage = secrets.Account()
-	}
+	s.OpenSubtitlesUser, s.OpenSubtitlesStorage = secrets.Account()
 	s.OpenSubtitles = openSubtitlesState(c, s.OpenSubtitlesUser)
 	if c.FilmsDir != "" && !s.FilmsDirOK {
 		s.FilmsDirError = "dossier des films introuvable : " + c.FilmsDir + " (disque débranché ?)"

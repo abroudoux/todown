@@ -81,11 +81,6 @@ func TestSettingsAccountStorage(t *testing.T) {
 	if v.Storage != "file" || !strings.Contains(v.StorageLabel, "fichier") {
 		t.Fatalf("fichier: %q", v.StorageLabel)
 	}
-	h.state.OpenSubtitlesStorage = "env"
-	v, _ = s.Settings(context.Background())
-	if v.CanEditAccount || v.CanDeleteAccount || !strings.Contains(v.StorageLabel, "variables d'environnement") {
-		t.Fatalf("environnement: %+v", v)
-	}
 	h.state.OpenSubtitles, h.state.OpenSubtitlesUser, h.state.OpenSubtitlesStorage = setup.OpenSubtitlesSkipped, "", "keyring"
 	v, _ = s.Settings(context.Background())
 	if v.Account != "Aucun compte" || v.CanDeleteAccount || !v.CanEditAccount {

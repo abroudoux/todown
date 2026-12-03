@@ -34,7 +34,9 @@ func isolate(t *testing.T) (home string) {
 	for _, k := range []string{"OPENSUBTITLES_USERNAME", "OPENSUBTITLES_PASSWORD"} {
 		t.Setenv(k, "")
 	}
-	t.Setenv("OPENSUBTITLES_API_KEY", "cle-de-test")
+	old := opensubtitles.AppAPIKey
+	opensubtitles.AppAPIKey = "cle-de-test"
+	t.Cleanup(func() { opensubtitles.AppAPIKey = old })
 	keyring.MockInit()
 	return home
 }
@@ -324,8 +326,8 @@ func TestSetupStateAccountAndEngine(t *testing.T) {
 	if s := State(); s.OpenSubtitlesUser != "moi" || s.OpenSubtitlesStorage != "keyring" {
 		t.Fatalf("configuré: %+v", s)
 	}
-	t.Setenv("OPENSUBTITLES_USERNAME", "env")
-	if s := State(); s.OpenSubtitlesUser != "env" || s.OpenSubtitlesStorage != "env" {
+	t.Setenv("OPENSUBTITLES_USERNAME", "env") // ignored: the settings are the app's
+	if s := State(); s.OpenSubtitlesUser != "moi" || s.OpenSubtitlesStorage != "keyring" {
 		t.Fatalf("variable d'environnement: %+v", s)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -87,5 +88,20 @@ func TestSearchLogsInFirst(t *testing.T) {
 	}
 	if logins != 1 {
 		t.Fatalf("%d connexions, attendu 1", logins)
+	}
+}
+
+// A refusal after a failed login says why: the password to fix.
+func TestRefusalSaysWhyLoginFailed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"message":"missing token"}`))
+	}))
+	defer srv.Close()
+	c := &Client{HTTP: srv.Client(), APIKey: "k", Username: "moi", Password: "ancien", base: srv.URL}
+	_, err := c.Search(Query{IMDbID: "tt0055031", Language: "fr"})
+	var q *QuotaError
+	if !errors.As(err, &q) || !q.Refused || !strings.Contains(q.Error(), "mot de passe incorrect") {
+		t.Fatalf("erreur %v", err)
 	}
 }

@@ -125,9 +125,6 @@ Options:
 		fs.PrintDefaults()
 		fmt.Fprintf(os.Stderr, `
 Variables d'environnement:
-  OPENSUBTITLES_API_KEY    clé API OpenSubtitles (sinon celle de l'app)
-  OPENSUBTITLES_USERNAME   identifiant OpenSubtitles (sinon celui du trousseau)
-  OPENSUBTITLES_PASSWORD   mot de passe OpenSubtitles
   TRANSMISSION_URL         moteur Transmission seulement, défaut: %s
   TRANSMISSION_USER / TRANSMISSION_PASS   si l'accès à distance demande un mot de passe
 `, transmission.DefaultURL)

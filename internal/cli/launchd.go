@@ -24,7 +24,6 @@ const agentInterval = 1800
 
 // Environment variables copied into the agent: launchd does not read ~/.zshrc.
 var agentEnvVars = []string{
-	"OPENSUBTITLES_API_KEY", "OPENSUBTITLES_USERNAME", "OPENSUBTITLES_PASSWORD",
 	"TRANSMISSION_URL", "TRANSMISSION_USER", "TRANSMISSION_PASS",
 	"TODOWN_STATE_DIR",
 }
@@ -48,7 +47,7 @@ func installCmd() int {
 const legacyListAgentLabel = "com.todown.lists"
 
 func installAgent() error {
-	path, missing, err := writeAgent(agentLabel, []string{"__serve"},
+	path, err := writeAgent(agentLabel, []string{"__serve"},
 		"\t<key>StartInterval</key>\n\t<integer>"+fmt.Sprint(agentInterval)+"</integer>\n")
 	if err != nil {
 		return err
@@ -56,23 +55,19 @@ func installAgent() error {
 	fmt.Printf("%s relance automatique installée (au démarrage de session + toutes les %d min)\n",
 		okStyle.Render("✓"), agentInterval/60)
 	fmt.Printf("  %s\n", dimStyle.Render(path))
-	if len(missing) > 0 {
-		fmt.Printf("  %s variables absentes de ce terminal, non copiées: %s\n", warnStyle.Render("!"), strings.Join(missing, ", "))
-	}
-	fmt.Printf("  %s\n", dimStyle.Render("si tu changes tes variables OPENSUBTITLES_*/TRANSMISSION_*, relance: todown install"))
+	fmt.Printf("  %s\n", dimStyle.Render("si tu changes tes variables TRANSMISSION_*, relance: todown install"))
 	return removeAgent(legacyListAgentLabel)
 }
 
 // writeAgent writes and (re)loads a LaunchAgent running todown with args,
-// at login and on schedule (a plist fragment). It returns the plist path and
-// the OpenSubtitles variables missing from the environment.
-func writeAgent(label string, args []string, schedule string) (string, []string, error) {
+// at login and on schedule (a plist fragment). It returns the plist path.
+func writeAgent(label string, args []string, schedule string) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	home, _ := os.UserHomeDir()
 
@@ -84,38 +79,35 @@ func writeAgent(label string, args []string, schedule string) (string, []string,
 			filepath.Join(home, ".local", "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin",
 		}, ":"),
 	}
-	var missing []string
 	for _, k := range agentEnvVars {
 		if v := os.Getenv(k); v != "" {
 			env[k] = v
-		} else if strings.HasPrefix(k, "OPENSUBTITLES_") {
-			missing = append(missing, k)
 		}
 	}
 
 	if err := os.MkdirAll(jobs.Dir(), 0o755); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	plist := renderPlist(label, append([]string{exe}, args...), schedule, env)
 
 	path := plistPath(label)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	// 0600: the plist holds the OpenSubtitles password.
 	if err := os.WriteFile(path, plist, 0o600); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
-		return "", nil, err
+		return "", err
 	}
 
 	// Reload: bootout fails harmlessly when the agent is not loaded yet.
 	_ = exec.Command("launchctl", "bootout", launchdDomain()+"/"+label).Run()
 	if out, err := exec.Command("launchctl", "bootstrap", launchdDomain(), path).CombinedOutput(); err != nil {
-		return "", nil, fmt.Errorf("launchctl bootstrap: %v %s", err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("launchctl bootstrap: %v %s", err, strings.TrimSpace(string(out)))
 	}
-	return path, missing, nil
+	return path, nil
 }
 
 func removeAgent(label string) error {

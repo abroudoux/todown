@@ -1,10 +1,8 @@
 // Package opensubtitles is a minimal client for the OpenSubtitles.com REST API (v1).
 //
-// Configuration (environment variables):
-//
-//	OPENSUBTITLES_API_KEY   required, from https://www.opensubtitles.com/consumers
-//	OPENSUBTITLES_USERNAME  optional but recommended (higher download quota)
-//	OPENSUBTITLES_PASSWORD  optional, with the username
+// Its settings are those of the app (onboarding, settings), kept with the
+// secrets: the user's API key (from ConsumersURL) and account. Environment
+// variables are not read: the same todown behaves the same whoever starts it.
 package opensubtitles
 
 import (
@@ -36,8 +34,8 @@ var BaseURL = defaultBase
 // ErrBadLogin means OpenSubtitles rejected the username or password.
 var ErrBadLogin = errors.New("identifiant (pas l'email) ou mot de passe incorrect")
 
-// ErrNoAPIKey is returned when OPENSUBTITLES_API_KEY is not set.
-var ErrNoAPIKey = errors.New("OPENSUBTITLES_API_KEY non défini")
+// ErrNoAPIKey is returned when no API key is set (app settings).
+var ErrNoAPIKey = errors.New("clé API OpenSubtitles absente : ajoute-la dans les Réglages")
 
 type Client struct {
 	HTTP     *http.Client
@@ -58,40 +56,28 @@ type Client struct {
 // It is empty in the repository.
 var AppAPIKey string
 
-// HasAPIKey reports whether an API key is available (environment, the
-// user's stored key or the app's own), without reading the stored account.
-// The stored key is cached by secrets.HasAPIKey (no keyring read per call).
+// HasAPIKey reports whether an API key is available (the user's stored key
+// or the app's own), without reading the stored account. The stored key is
+// cached by secrets.HasAPIKey (no keyring read per call).
 func HasAPIKey() bool {
-	return os.Getenv("OPENSUBTITLES_API_KEY") != "" || AppAPIKey != "" || secrets.HasAPIKey()
+	return AppAPIKey != "" || secrets.HasAPIKey()
 }
 
-// apiKey is the API key to use: OPENSUBTITLES_API_KEY, else the personal key
-// stored with the secrets (migrated from an older todown), else AppAPIKey.
+// apiKey is the API key to use: the user's, stored with the secrets, else
+// AppAPIKey.
 func apiKey() string {
-	if k := os.Getenv("OPENSUBTITLES_API_KEY"); k != "" {
-		return k
-	}
 	if k := secrets.APIKey(); k != "" {
 		return k
 	}
 	return AppAPIKey
 }
 
-// New builds a client. Each setting comes from the environment first (CLI,
-// backward compatible), then from the secrets store, then from AppAPIKey
-// (API key only).
+// New builds a client from the app settings: the account and API key kept
+// with the secrets (AppAPIKey when the user has no key of their own).
 func New(httpClient *http.Client) (*Client, error) {
-	c := &Client{
-		HTTP:     httpClient,
-		APIKey:   apiKey(),
-		Username: os.Getenv("OPENSUBTITLES_USERNAME"),
-		Password: os.Getenv("OPENSUBTITLES_PASSWORD"),
-		base:     BaseURL,
-	}
-	if c.Username == "" && c.Password == "" {
-		if u, p, err := secrets.OpenSubtitles(); err == nil {
-			c.Username, c.Password = u, p
-		}
+	c := &Client{HTTP: httpClient, APIKey: apiKey(), base: BaseURL}
+	if u, p, err := secrets.OpenSubtitles(); err == nil {
+		c.Username, c.Password = u, p
 	}
 	if c.APIKey == "" {
 		return nil, ErrNoAPIKey
@@ -126,21 +112,6 @@ func CheckLoginWithKey(httpClient *http.Client, key, user, pass string) error {
 		return err
 	}
 	return nil
-}
-
-// FromEnv builds a client from the OPENSUBTITLES_* environment variables.
-func FromEnv(httpClient *http.Client) (*Client, error) {
-	c := &Client{
-		HTTP:     httpClient,
-		APIKey:   os.Getenv("OPENSUBTITLES_API_KEY"),
-		Username: os.Getenv("OPENSUBTITLES_USERNAME"),
-		Password: os.Getenv("OPENSUBTITLES_PASSWORD"),
-		base:     BaseURL,
-	}
-	if c.APIKey == "" {
-		return nil, ErrNoAPIKey
-	}
-	return c, nil
 }
 
 // Query describes the film we want subtitles for.
@@ -208,10 +179,7 @@ func (c *Client) Search(q Query) ([]Subtitle, error) {
 
 	var sr searchResponse
 	if err := c.do(http.MethodGet, "/subtitles?"+v.Encode(), nil, &sr); err != nil {
-		if c.LoginErr != nil {
-			return nil, fmt.Errorf("%w (et %v)", err, c.LoginErr)
-		}
-		return nil, err
+		return nil, c.withLoginErr(err)
 	}
 
 	var subs []Subtitle
@@ -270,10 +238,7 @@ func (c *Client) Download(s Subtitle) ([]byte, error) {
 	}
 	body := map[string]any{"file_id": s.FileID, "sub_format": "srt"}
 	if err := c.do(http.MethodPost, "/download", body, &dr); err != nil {
-		if c.LoginErr != nil {
-			return nil, fmt.Errorf("%w (et %v)", err, c.LoginErr)
-		}
-		return nil, err
+		return nil, c.withLoginErr(err)
 	}
 	if dr.Link == "" {
 		return nil, fmt.Errorf("OpenSubtitles: pas de lien de téléchargement (%s)", dr.Message)
@@ -288,6 +253,20 @@ func (c *Client) Download(s Subtitle) ([]byte, error) {
 		return nil, fmt.Errorf("téléchargement du sous-titre: %s", resp.Status)
 	}
 	return io.ReadAll(io.LimitReader(resp.Body, 5<<20))
+}
+
+// withLoginErr adds why the login failed to err: a refusal (its message
+// shown to the user) then says what to fix (« mot de passe incorrect »).
+func (c *Client) withLoginErr(err error) error {
+	if c.LoginErr == nil {
+		return err
+	}
+	var q *QuotaError
+	if errors.As(err, &q) && q.Refused {
+		q.Message = c.LoginErr.Error()
+		return q
+	}
+	return fmt.Errorf("%w (et %v)", err, c.LoginErr)
 }
 
 // ensureLogin logs in once, with the account when there is one. A failed

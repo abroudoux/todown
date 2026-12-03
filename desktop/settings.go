@@ -136,8 +136,6 @@ func (s *Setup) settingsView(st setup.SetupState) SettingsView {
 		v.Account = "Aucun compte"
 	}
 	switch st.OpenSubtitlesStorage {
-	case "env":
-		v.StorageLabel = "Défini par les variables d'environnement OPENSUBTITLES_USERNAME et OPENSUBTITLES_PASSWORD."
 	case "file":
 		v.StorageLabel = "Enregistré dans un fichier lisible par toi seul (aucun trousseau disponible sur ce système)."
 	default:
@@ -152,7 +150,7 @@ func (s *Setup) settingsView(st setup.SetupState) SettingsView {
 		v.CanClearAPIKey = true
 		v.ClearAPIKeyText = "Effacer"
 	}
-	v.CanEditAccount = st.OpenSubtitlesStorage != "env"
+	v.CanEditAccount = true // always set in the app (no environment variables)
 	v.CanDeleteAccount = configured && v.CanEditAccount
 
 	for i, t := range st.Tools {
