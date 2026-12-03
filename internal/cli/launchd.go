@@ -111,15 +111,6 @@ func writeAgent(label string, args []string, schedule string) (string, error) {
 	return path, nil
 }
 
-func uninstallCmd() int {
-	if err := uninstall.RemoveAgents(); err != nil {
-		fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("✗"), err)
-		return 1
-	}
-	fmt.Printf("%s relance automatique désinstallée\n", okStyle.Render("✓"))
-	return 0
-}
-
 // agentSupported: the relaunch agent exists on macOS only.
 func agentSupported() bool { return true }
 
