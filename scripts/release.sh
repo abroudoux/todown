@@ -26,9 +26,13 @@ git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && fail "le tag $TAG exist
 git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1 && fail "le tag $TAG existe déjà sur origin"
 [[ -f "$NOTES" ]] || fail "les notes de version manquent : $NOTES"
 gh auth status >/dev/null 2>&1 || fail "gh n'est pas connecté : lance « gh auth login »"
+# The tag must point at the commit that is built, so that commit has to be on
+# origin already.
+git fetch -q origin || fail "impossible de contacter origin"
+git merge-base --is-ancestor HEAD origin/main || fail "le commit à publier n'est pas sur origin/main : pousse-le d'abord"
 
 echo "Publication de todown $VERSION (tag $TAG)."
-echo "gh va pousser le tag $TAG vers origin et publier la release : c'est visible de tous."
+echo "Le script va pousser le tag $TAG vers origin puis publier la release : c'est visible de tous."
 read -r -p "Continuer ? [o/N] " answer
 [[ "$answer" == "o" || "$answer" == "O" ]] || fail "abandon, rien n'a été publié"
 
@@ -37,6 +41,7 @@ scripts/build.sh --release
 (cd build && shasum -a 256 todown.dmg todown.exe > SHA256SUMS)
 
 git tag "$TAG"
-gh release create "$TAG" build/todown.dmg build/todown.exe build/SHA256SUMS \
+git push origin "$TAG"
+gh release create "$TAG" build/todown.dmg build/todown.exe build/SHA256SUMS --verify-tag \
   --title "todown $VERSION" --notes-file "$NOTES"
 echo "✓ todown $VERSION publié"
