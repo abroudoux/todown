@@ -297,3 +297,71 @@ func (c *Client) DisableQueue() error {
 	}
 	return nil
 }
+
+// FileStat is one file of a torrent, in metainfo order. Name is relative to
+// the download folder: it starts with the torrent's folder in a multi-file
+// torrent.
+type FileStat struct {
+	Name           string
+	Length         int64
+	BytesCompleted int64
+	Wanted         bool
+}
+
+// Files lists the files of a torrent (empty while a magnet's metadata is
+// still unknown).
+func (c *Client) Files(hash string) ([]FileStat, error) {
+	var resp struct {
+		Result    string `json:"result"`
+		Arguments struct {
+			Torrents []struct {
+				Files []struct {
+					Name           string `json:"name"`
+					Length         int64  `json:"length"`
+					BytesCompleted int64  `json:"bytesCompleted"`
+				} `json:"files"`
+				FileStats []struct {
+					BytesCompleted int64 `json:"bytesCompleted"`
+					Wanted         bool  `json:"wanted"`
+				} `json:"fileStats"`
+			} `json:"torrents"`
+		} `json:"arguments"`
+	}
+	args := map[string]any{"ids": []string{hash}, "fields": []string{"files", "fileStats"}}
+	if err := c.call(request{Method: "torrent-get", Arguments: args}, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Result != "success" {
+		return nil, fmt.Errorf("Transmission: %s", resp.Result)
+	}
+	if len(resp.Arguments.Torrents) == 0 {
+		return nil, fmt.Errorf("torrent %s introuvable dans Transmission (supprimé ?)", hash)
+	}
+	tr := resp.Arguments.Torrents[0]
+	out := make([]FileStat, len(tr.Files))
+	for i, f := range tr.Files {
+		out[i] = FileStat{Name: f.Name, Length: f.Length, BytesCompleted: f.BytesCompleted, Wanted: true}
+		if i < len(tr.FileStats) {
+			out[i].BytesCompleted = tr.FileStats[i].BytesCompleted
+			out[i].Wanted = tr.FileStats[i].Wanted
+		}
+	}
+	return out, nil
+}
+
+// SetWanted marks which files of a torrent are downloaded, by index in
+// metainfo order. Transmission reads an empty list as "every file", so empty
+// lists are not sent.
+func (c *Client) SetWanted(hash string, wanted, unwanted []int) error {
+	args := map[string]any{}
+	if len(wanted) > 0 {
+		args["files-wanted"] = wanted
+	}
+	if len(unwanted) > 0 {
+		args["files-unwanted"] = unwanted
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	return c.simple("torrent-set", hash, args)
+}

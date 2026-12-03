@@ -504,3 +504,125 @@ func TestDeleteTorrentFilesNeverLeavesDir(t *testing.T) {
 		t.Fatalf("dossier de téléchargement supprimé : %v", err)
 	}
 }
+
+// makeMultiFixture builds a 3-file torrent whose files each fill whole
+// pieces, so that downloading one file never completes a piece of another.
+func makeMultiFixture(t *testing.T) (fixture, []string) {
+	t.Helper()
+	src := t.TempDir()
+	pack := filepath.Join(src, "Pack")
+	names := []string{"a.nfo", "b.mkv", "c.txt"}
+	for _, n := range names {
+		data := make([]byte, 128<<10)
+		rand.Read(data)
+		if err := os.MkdirAll(pack, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pack, n), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info := metainfo.Info{PieceLength: 64 << 10}
+	if err := info.BuildFromFilePath(pack); err != nil {
+		t.Fatal(err)
+	}
+	mi := metainfo.MetaInfo{}
+	mi.InfoBytes, _ = bencode.Marshal(info)
+	data, _ := bencode.Marshal(mi)
+	return fixture{torrent: data, hash: mi.HashInfoBytes().HexString(), name: "Pack", srcDir: src}, names
+}
+
+func checkFiles(t *testing.T, e Engine, hash string, names []string, wanted map[int]bool) {
+	t.Helper()
+	files, err := e.Files(hash)
+	if err != nil {
+		t.Fatalf("Files: %v", err)
+	}
+	if len(files) != len(names) {
+		t.Fatalf("Files = %+v", files)
+	}
+	for i, f := range files {
+		if f.Index != i || f.Path != names[i] || f.Size != 128<<10 {
+			t.Fatalf("fichier %d = %+v", i, f)
+		}
+		if wanted[i] && f.Done != f.Size {
+			t.Fatalf("fichier voulu %d incomplet : %+v", i, f)
+		}
+		if !wanted[i] && f.Done != 0 {
+			t.Fatalf("fichier non voulu %d téléchargé : %+v", i, f)
+		}
+	}
+}
+
+func TestEmbeddedSetWanted(t *testing.T) {
+	f, names := makeMultiFixture(t)
+	seedCl, _ := startSeeder(t, f)
+	dataDir, dl := t.TempDir(), t.TempDir()
+
+	e := openTestEngine(t, dataDir)
+	hash, err := e.AddMetainfo(f.torrent, dl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetWanted(hash, []int{1}); err != nil {
+		t.Fatalf("SetWanted: %v", err)
+	}
+	if err := e.SetWanted(hash, []int{3}); err == nil {
+		t.Fatal("SetWanted accepte un index hors du torrent")
+	}
+	checkFiles(t, e, hash, names, nil)
+	// The selection survives a restart, before anything was downloaded.
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e2 := openTestEngine(t, dataDir)
+	defer e2.Close()
+	connect(t, e2, hash, seedCl)
+
+	tr := waitState(t, e2, hash, Done, 30*time.Second)
+	if tr.Size != 128<<10 || tr.Progress != 1 || tr.Left != 0 {
+		t.Fatalf("taille ou progression hors sélection : %+v", tr)
+	}
+	checkFiles(t, e2, hash, names, map[int]bool{1: true})
+	if _, ok := e2.cl.Torrent(metainfo.NewHashFromHex(hash)); ok {
+		t.Fatal("le torrent terminé est encore dans le client : il seede")
+	}
+
+	// Wanting more files of a finished torrent downloads them.
+	if err := e2.SetWanted(hash, nil); err != nil {
+		t.Fatal(err)
+	}
+	if tr, _ := e2.Get(hash); tr.State == Done {
+		t.Fatalf("toujours terminé avec des fichiers voulus manquants : %+v", tr)
+	}
+	connect(t, e2, hash, seedCl)
+	tr = waitState(t, e2, hash, Done, 30*time.Second)
+	if tr.Size != 3*128<<10 {
+		t.Fatalf("taille après sélection de tout = %d", tr.Size)
+	}
+	checkFiles(t, e2, hash, names, map[int]bool{0: true, 1: true, 2: true})
+}
+
+func TestEmbeddedSetWantedNothingSurvivesRestart(t *testing.T) {
+	dataDir := t.TempDir()
+	const magnet = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+	e := openTestEngine(t, dataDir)
+	hash, err := e.AddMagnet(magnet, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Files(hash); err == nil {
+		t.Fatal("Files réussit sans la liste des fichiers")
+	}
+	// Before the metainfo is known, any index is accepted.
+	if err := e.SetWanted(hash, []int{}); err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	e2 := openTestEngine(t, dataDir)
+	defer e2.Close()
+	en := e2.entries[hash]
+	if !en.Selective || len(en.Wanted) != 0 {
+		t.Fatalf("sélection vide perdue au redémarrage : %+v", en.record)
+	}
+}

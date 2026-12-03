@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,17 +53,22 @@ type record struct {
 	Metainfo   []byte    `json:"metainfo,omitempty"` // .torrent bytes, once known
 	Name       string    `json:"name,omitempty"`
 	Size       int64     `json:"size,omitempty"`
-	Completed  int64     `json:"completed,omitempty"` // bytes done when last stopped
+	Completed  int64     `json:"completed,omitempty"` // wanted bytes done when last stopped
 	Added      time.Time `json:"added"`
 	Paused     bool      `json:"paused,omitempty"`
 	Done       bool      `json:"done,omitempty"`
 	UploadKbps int       `json:"uploadKbps,omitempty"`
+	// Wanted lists the files to download (metainfo indexes) when Selective;
+	// otherwise every file is. Selective with no Wanted means no file.
+	Wanted    []int `json:"wanted,omitempty"`
+	Selective bool  `json:"selective,omitempty"`
 }
 
 type entry struct {
 	record
-	t   *torrent.Torrent // nil when paused, done, failed or removed
-	err string
+	t    *torrent.Torrent // nil when paused, done, failed or removed
+	err  string
+	info *metainfo.Info // parsed metainfo, cached by infoLocked
 
 	down, up            int64 // bytes/s, sampled every second
 	lastRead, lastWrite int64
@@ -244,8 +250,8 @@ func (e *embeddedEngine) activateLocked(en *entry) error {
 	return nil
 }
 
-// watch records the metainfo once known, downloads everything, and drops the
-// torrent as soon as it is complete so that it is never seeded.
+// watch records the metainfo once known, downloads the wanted files, and
+// drops the torrent as soon as they are complete so that it is never seeded.
 func (e *embeddedEngine) watch(en *entry, t *torrent.Torrent) {
 	defer e.wg.Done()
 	select {
@@ -261,23 +267,34 @@ func (e *embeddedEngine) watch(en *entry, t *torrent.Torrent) {
 		}
 		en.Name, en.Size = t.Name(), t.Length()
 		e.saveLocked(en)
+		e.applyWantedLocked(en, t)
 	}
 	e.mu.Unlock()
-	t.DownloadAll()
 
-	select {
-	case <-t.Complete().On():
-	case <-t.Closed():
-		return
-	}
-	e.mu.Lock()
-	if en.t != t {
+	// A selection's completion is polled: anacrolix only signals a complete
+	// torrent, and the selection may change at any time.
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-t.Complete().On():
+		case <-tick.C:
+		case <-t.Closed():
+			return
+		}
+		e.mu.Lock()
+		if en.t != t {
+			e.mu.Unlock()
+			return
+		}
+		if wantedComplete(en, t) {
+			break // still locked
+		}
 		e.mu.Unlock()
-		return
 	}
+	en.Completed, _ = e.progressLocked(en) // complete: done == size
 	en.t = nil
 	en.Done, en.Paused = true, false
-	en.Completed = en.Size
 	en.down, en.up = 0, 0
 	e.saveLocked(en)
 	e.updateLimiterLocked()
@@ -291,7 +308,7 @@ func (e *embeddedEngine) fail(en *entry, t *torrent.Torrent, err error) {
 		e.mu.Unlock()
 		return
 	}
-	en.Completed = t.BytesCompleted()
+	_, en.Completed = e.progressLocked(en)
 	en.t = nil
 	en.err = fmt.Sprintf("erreur d'écriture sur le disque : %v", err)
 	en.down, en.up = 0, 0
@@ -448,21 +465,26 @@ func (e *embeddedEngine) toTorrentLocked(en *entry) Torrent {
 		ETA:   -1,
 		Added: en.Added,
 	}
+	if en.Selective {
+		if info := e.infoLocked(en); info != nil {
+			tr.Size = wantedSize(en, info)
+		}
+	}
 	done := en.Completed
 	t := en.t
 	switch {
 	case en.err != "":
 		tr.State, tr.Error = Error, en.err
 	case en.Done:
-		tr.State, done = Done, en.Size
+		tr.State, done = Done, tr.Size
 	case t == nil:
 		tr.State = Paused
 	default:
 		tr.State = Downloading
 		st := t.Stats()
 		if t.Info() != nil {
-			tr.Name, tr.Size = t.Name(), t.Length()
-			done = t.BytesCompleted()
+			tr.Name = t.Name()
+			tr.Size, done = e.progressLocked(en)
 			// Hashing before any data arrived is the initial check of what is
 			// already on disk; later hashing is just new pieces being verified.
 			if st.BytesReadUsefulData.Int64() == 0 && hashing(t) {
@@ -538,7 +560,7 @@ func (e *embeddedEngine) Stop(hashes ...string) error {
 			continue
 		}
 		if en.t != nil {
-			en.Completed = en.t.BytesCompleted()
+			_, en.Completed = e.progressLocked(en)
 			drop = append(drop, en.t)
 			en.t = nil
 		}
@@ -663,7 +685,7 @@ func (e *embeddedEngine) Close() error {
 		e.closed = true
 		for _, en := range e.entries {
 			if en.t != nil && en.t.Info() != nil {
-				en.Completed = en.t.BytesCompleted()
+				_, en.Completed = e.progressLocked(en)
 				e.saveLocked(en)
 			}
 		}
@@ -725,3 +747,208 @@ func (c *boltCompletion) Set(pk metainfo.PieceKey, complete g.Option[bool]) erro
 
 func (c *boltCompletion) Persistent() bool { return true }
 func (c *boltCompletion) Close() error     { return nil }
+
+// wants reports whether the file at metainfo index i is to be downloaded.
+func (en *entry) wants(i int) bool {
+	return !en.Selective || slices.Contains(en.Wanted, i)
+}
+
+// infoLocked returns the torrent's info, or nil while a magnet's metadata
+// is unknown.
+func (e *embeddedEngine) infoLocked(en *entry) *metainfo.Info {
+	if en.info != nil {
+		return en.info
+	}
+	if en.t != nil && en.t.Info() != nil {
+		en.info = en.t.Info()
+	} else if len(en.Metainfo) > 0 {
+		if mi, err := metainfo.Load(bytes.NewReader(en.Metainfo)); err == nil {
+			if i, err := mi.UnmarshalInfo(); err == nil {
+				en.info = &i
+			}
+		}
+	}
+	return en.info
+}
+
+// applyWantedLocked sets which pieces t downloads from the entry's
+// selection. t must have its info.
+func (e *embeddedEngine) applyWantedLocked(en *entry, t *torrent.Torrent) {
+	if !en.Selective {
+		t.DownloadAll()
+		return
+	}
+	// Piece priorities (from an earlier DownloadAll) would override the
+	// files' priorities: only the files' are kept.
+	t.CancelPieces(0, t.NumPieces())
+	for i, f := range t.Files() {
+		if en.wants(i) {
+			f.SetPriority(torrent.PiecePriorityNormal)
+		} else {
+			f.SetPriority(torrent.PiecePriorityNone)
+		}
+	}
+}
+
+// wantedComplete reports whether every wanted file of t is verified on disk.
+func wantedComplete(en *entry, t *torrent.Torrent) bool {
+	if !en.Selective {
+		return t.Complete().Bool()
+	}
+	for i, f := range t.Files() {
+		if !en.wants(i) {
+			continue
+		}
+		if f.BytesCompleted() < f.Length() {
+			return false // cheap test first: big files have many pieces
+		}
+		for p := range f.PieceIndices() {
+			if !t.PieceState(p).Complete {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// progressLocked returns the size of the wanted files of the entry's active
+// torrent and how much of it is downloaded.
+func (e *embeddedEngine) progressLocked(en *entry) (size, done int64) {
+	t := en.t
+	if t.Info() == nil {
+		return en.Size, t.BytesCompleted()
+	}
+	if !en.Selective {
+		return t.Length(), t.BytesCompleted()
+	}
+	for i, f := range t.Files() {
+		if en.wants(i) {
+			size += f.Length()
+			done += f.BytesCompleted()
+		}
+	}
+	return size, done
+}
+
+func wantedSize(en *entry, info *metainfo.Info) (size int64) {
+	for i, fi := range info.UpvertedFiles() {
+		if en.wants(i) {
+			size += fi.Length
+		}
+	}
+	return size
+}
+
+func (e *embeddedEngine) Files(hash string) ([]File, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, err := e.lookupLocked(hash)
+	if err != nil {
+		return nil, err
+	}
+	info := e.infoLocked(en)
+	if info == nil {
+		return nil, errNoFileList
+	}
+	if t := en.t; t != nil && t.Info() != nil {
+		files := t.Files()
+		out := make([]File, len(files))
+		for i, f := range files {
+			out[i] = File{Index: i, Path: f.DisplayPath(), Size: f.Length(), Done: f.BytesCompleted()}
+		}
+		return out, nil
+	}
+	// Not in the client: what is done comes from the stored piece completion.
+	done, err := e.pc.filesDone(info, en.Hash)
+	if err != nil {
+		return nil, err
+	}
+	files := info.UpvertedFiles()
+	out := make([]File, len(files))
+	for i, fi := range files {
+		out[i] = File{Index: i, Path: fi.DisplayPath(info), Size: fi.Length, Done: done[i]}
+	}
+	return out, nil
+}
+
+func (e *embeddedEngine) SetWanted(hash string, wanted []int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	en, err := e.lookupLocked(hash)
+	if err != nil {
+		return err
+	}
+	info := e.infoLocked(en)
+	if info != nil {
+		n := len(info.UpvertedFiles())
+		for _, i := range wanted {
+			if i < 0 || i >= n {
+				return fmt.Errorf("fichier %d absent du torrent", i)
+			}
+		}
+	}
+	if wanted == nil {
+		en.Selective, en.Wanted = false, nil
+	} else {
+		w := slices.Compact(slices.Sorted(slices.Values(wanted)))
+		en.Selective, en.Wanted = true, append([]int{}, w...)
+	}
+	switch {
+	case en.t != nil:
+		if en.t.Info() != nil {
+			e.applyWantedLocked(en, en.t) // watch notices the completion
+		}
+	case info != nil:
+		done, err := e.pc.filesDone(info, en.Hash)
+		if err != nil {
+			return err
+		}
+		var size, got int64
+		for i, fi := range info.UpvertedFiles() {
+			if en.wants(i) {
+				size, got = size+fi.Length, got+done[i]
+			}
+		}
+		en.Completed = got
+		// A finished torrent given files it lacks downloads them.
+		if en.Done && got < size {
+			en.Done = false
+			if err := e.activateLocked(en); err != nil {
+				en.err = err.Error()
+			}
+		}
+	}
+	return e.saveLocked(en)
+}
+
+// filesDone returns, per file of info, the bytes lying in completed pieces.
+func (c *boltCompletion) filesDone(info *metainfo.Info, hash string) ([]int64, error) {
+	files := info.UpvertedFiles()
+	out := make([]int64, len(files))
+	pl := info.PieceLength
+	ih := metainfo.NewHashFromHex(hash)
+	err := c.db.View(func(tx *bbolt.Tx) error {
+		b := tx.Bucket(completionBucket)
+		if b == nil {
+			return nil
+		}
+		if b = b.Bucket(ih[:]); b == nil {
+			return nil
+		}
+		for i, fi := range files {
+			for p := fi.BeginPieceIndex(pl); p < fi.EndPieceIndex(pl); p++ {
+				if string(b.Get(pieceKey(p))) != "c" {
+					continue
+				}
+				start := max(int64(p)*pl, fi.TorrentOffset)
+				end := min(int64(p+1)*pl, fi.TorrentOffset+fi.Length)
+				out[i] += end - start
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("lecture de la base des torrents : %w", err)
+	}
+	return out, nil
+}

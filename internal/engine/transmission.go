@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -106,4 +107,56 @@ func toTorrent(s transmission.Status) Torrent {
 		t.State = Downloading
 	}
 	return t
+}
+
+func (e *transmissionEngine) Files(hash string) ([]File, error) {
+	stats, err := e.c.Files(hash)
+	if err != nil {
+		return nil, err
+	}
+	if len(stats) == 0 {
+		return nil, errNoFileList
+	}
+	out := make([]File, len(stats))
+	for i, s := range stats {
+		// Multi-file names start with the torrent's folder; a single file's
+		// name is the torrent's name, with no folder.
+		p := s.Name
+		if _, rest, ok := strings.Cut(p, "/"); ok {
+			p = rest
+		}
+		out[i] = File{Index: i, Path: p, Size: s.Length, Done: s.BytesCompleted}
+	}
+	return out, nil
+}
+
+func (e *transmissionEngine) SetWanted(hash string, wanted []int) error {
+	stats, err := e.c.Files(hash)
+	if err != nil {
+		return err
+	}
+	if len(stats) == 0 {
+		return errNoFileList
+	}
+	keep := make([]bool, len(stats))
+	if wanted == nil {
+		for i := range keep {
+			keep[i] = true
+		}
+	}
+	for _, i := range wanted {
+		if i < 0 || i >= len(stats) {
+			return fmt.Errorf("fichier %d absent du torrent", i)
+		}
+		keep[i] = true
+	}
+	var yes, no []int
+	for i, k := range keep {
+		if k {
+			yes = append(yes, i)
+		} else {
+			no = append(no, i)
+		}
+	}
+	return e.c.SetWanted(hash, yes, no)
 }
