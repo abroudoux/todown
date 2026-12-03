@@ -3,8 +3,8 @@
 // (every label, badge and line comes from Go) and calls it; it never reads
 // the clipboard.
 import { Events } from "@wailsio/runtime";
-import { Todown, type MainView, type Preview, type Row } from "./bindings/github.com/abroudoux/todown/desktop";
-import { LinkOpen, MenuAdd, MenuDeleteSelection } from "./bindings/events";
+import { Todown, Updates, type MainView, type Preview, type Row, type UpdateOffer as Offer } from "./bindings/github.com/abroudoux/todown/desktop";
+import { LinkOpen, MenuAdd, MenuDeleteSelection, UpdateOffer, UpdateProgress } from "./bindings/events";
 import { Selection, isContextClick, toggleKey } from "./selection";
 import { guardDrops, textIntoField } from "./nodrop";
 
@@ -748,6 +748,83 @@ async function openPendingLink() {
 Events.On(LinkOpen, () => void openPendingLink());
 Events.On(MenuDeleteSelection, () => {
   if (started) requestDelete();
+});
+
+// --- Update (offered by Go at launch, every 24 h, or from the settings) ---
+
+let offer: Offer | null = null;
+let updating = false;
+
+// renderNotes shows the release notes as text, "- " lines as a list.
+function renderNotes(notes: string) {
+  const box = $("update-notes");
+  box.replaceChildren();
+  let list: HTMLUListElement | null = null;
+  for (const raw of notes.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("- ")) {
+      if (!list) list = box.appendChild(el("ul"));
+      list.append(el("li", "", line.slice(2)));
+    } else {
+      list = null;
+      if (line !== "") box.append(el("p", "", line));
+    }
+  }
+  box.hidden = box.childElementCount === 0;
+}
+
+function showOffer(o: Offer) {
+  if (updating) return;
+  offer = o;
+  $("update-title").textContent = o.title;
+  renderNotes(o.notes);
+  $("update-progress").hidden = true;
+  $("update-actions").hidden = false;
+  setText("update-error", "");
+  const d = $<HTMLDialogElement>("update-sheet");
+  if (!d.open) d.showModal();
+}
+
+$("update-later").addEventListener("click", async () => {
+  const d = $<HTMLDialogElement>("update-sheet");
+  if (offer) {
+    try {
+      await Updates.Later(offer.version);
+    } catch (err) {
+      setText("update-error", message(err));
+      return;
+    }
+  }
+  d.close();
+});
+$("update-install").addEventListener("click", async () => {
+  updating = true;
+  setText("update-error", "");
+  $("update-actions").hidden = true;
+  $("update-progress").hidden = false;
+  $("update-progress-fill").style.width = "0%";
+  $("update-progress-text").textContent = "Téléchargement…";
+  try {
+    await Updates.Install(); // quits todown once the new version is in place
+  } catch (err) {
+    $("update-progress").hidden = true;
+    $("update-actions").hidden = false;
+    setText("update-error", message(err));
+  } finally {
+    updating = false;
+  }
+});
+// No closing while it installs.
+$("update-sheet").addEventListener("cancel", (e) => {
+  if (updating) e.preventDefault();
+});
+Events.On(UpdateOffer, (ev) => showOffer(ev.data));
+Events.On(UpdateProgress, (ev) => {
+  const p = ev.data;
+  if (p.total > 0) {
+    $("update-progress-fill").style.width = Math.min(100, Math.round((p.done / p.total) * 100)) + "%";
+  }
+  $("update-progress-text").textContent = p.total > 0 && p.done >= p.total ? "Installation…" : "Téléchargement…";
 });
 
 // --- Start ---

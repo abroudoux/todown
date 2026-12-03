@@ -3,9 +3,11 @@
 
 import * as Setup from "./setup.js";
 import * as Todown from "./todown.js";
+import * as Updates from "./updates.js";
 export {
     Setup,
-    Todown
+    Todown,
+    Updates
 };
 
 export {
@@ -31,5 +33,7 @@ export type {
     SettingsView,
     Texts,
     ToolRow,
+    UpdateOffer,
+    UpdateProgress,
     Version
 } from "./models.js";

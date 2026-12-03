@@ -2,7 +2,7 @@
 // service gives (SettingsView) and calls it.
 import "./style.css";
 import { Browser, Events } from "@wailsio/runtime";
-import { Setup, type SettingsView } from "./bindings/github.com/abroudoux/todown/desktop";
+import { Setup, Updates, type SettingsView } from "./bindings/github.com/abroudoux/todown/desktop";
 import { SetupProgress } from "./bindings/events";
 import { guardDrops } from "./nodrop";
 import { showCommand, wireCopy } from "./copy";
@@ -119,7 +119,27 @@ function render() {
   );
   $("engine-note").textContent = v.engine_note;
   setText("engine-pending", v.engine_pending);
+
+  $("version").textContent = v.version_label;
+  $("update-check").hidden = !v.can_check_update;
 }
+
+// « Rechercher une mise à jour »: an offer opens in the main window (Go
+// shows it), otherwise todown is up to date or the error is shown.
+$("update-check").addEventListener("click", async () => {
+  const button = $<HTMLButtonElement>("update-check");
+  setText("update-uptodate", "");
+  setText("update-error", "");
+  button.disabled = true;
+  try {
+    const offer = await Updates.Check(true);
+    if (!offer) setText("update-uptodate", view?.up_to_date_text ?? "");
+  } catch (err) {
+    setText("update-error", message(err));
+  } finally {
+    button.disabled = false;
+  }
+});
 
 $("films-dir-choose").addEventListener("click", async () => {
   setText("films-dir-error", "");
