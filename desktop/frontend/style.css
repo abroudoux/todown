@@ -433,6 +433,10 @@ dialog h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
 .wide-sheet { padding: 0; height: min(460px, calc(100vh - 32px)); }
 .wide-sheet[open] { display: flex; flex-direction: column; }
 .alert { width: 380px; max-width: calc(100vw - 32px); }
+.update-notes { max-height: 240px; overflow-y: auto; margin: 0 0 14px; -webkit-user-select: text; user-select: text; }
+.update-notes p { margin: 0 0 8px; }
+.update-notes ul { margin: 0 0 8px; padding-left: 20px; }
+.update-notes li { margin: 2px 0; }
 .pre { white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
 .step[hidden] { display: none; }
 .hint { font-size: 12px; margin: 10px 0 0; }
@@ -445,6 +449,9 @@ input.wide { width: 100%; }
   margin-top: 18px;
 }
 .btn.danger { background: var(--danger); border-color: var(--danger); }
+.uninstall-plan { margin: 0 0 12px; padding-left: 20px; }
+.uninstall-plan li { margin: 2px 0; }
+#uninstall-busy { margin-right: auto; }
 
 .film-head, .list-head { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
 .film-head h2, .list-head h2 { font-size: 18px; margin: 0 0 2px; }

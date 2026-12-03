@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/abroudoux/todown/internal/core"
 	"github.com/abroudoux/todown/internal/setup"
 	"github.com/abroudoux/todown/internal/tools"
+	"github.com/abroudoux/todown/internal/uninstall"
+	"github.com/abroudoux/todown/internal/version"
 )
 
 type fakeAutostart struct {
@@ -193,5 +197,99 @@ func TestSettingsPersonalAPIKey(t *testing.T) {
 	}
 	if v, _ := s.Settings(context.Background()); v.CanClearAPIKey {
 		t.Fatalf("après effacement: %+v", v)
+	}
+}
+
+func TestSettingsVersion(t *testing.T) {
+	old := version.Version
+	t.Cleanup(func() { version.Version = old })
+	s, _ := newSettings(configured())
+
+	version.Version = "0.1.0"
+	v, _ := s.Settings(context.Background())
+	if v.Version != "0.1.0" || v.VersionLabel != "Version 0.1.0" || !v.CanCheckUpdate || v.UpToDateText != "todown est à jour (0.1.0)" {
+		t.Fatalf("publiée : %+v", v)
+	}
+
+	version.Version = "0.1.0-dev.20261203"
+	v, _ = s.Settings(context.Background())
+	if v.VersionLabel != "Version de développement (se recompile depuis les sources)" || v.CanCheckUpdate {
+		t.Fatalf("développement : %q %v", v.VersionLabel, v.CanCheckUpdate)
+	}
+}
+
+// uninstallSettings: settings whose uninstall records what it does instead
+// of removing anything.
+func uninstallSettings(h *fakeHost) (s *Setup, a *fakeAutostart, steps *[]string) {
+	s, a = newSettings(h)
+	a.on = true
+	var log []string
+	s.exe = "/Applications/todown.app/Contents/MacOS/todown"
+	s.uninstallPlan = func(exe string) []uninstall.Item {
+		return []uninstall.Item{{Label: "L'app todown", Path: "/Applications/todown.app"}, {Label: "Liens todown://", Path: ""}}
+	}
+	s.uninstallRun = func(exe string) []error {
+		log = append(log, "run "+exe)
+		return nil
+	}
+	s.holdHost = func(held bool) { log = append(log, fmt.Sprintf("hold %v", held)) }
+	s.quit = func() { log = append(log, "quit") }
+	return s, a, &log
+}
+
+func TestUninstallPlanLabels(t *testing.T) {
+	s, _, _ := uninstallSettings(configured())
+	got := s.UninstallPlan()
+	if strings.Join(got, "|") != "L'app todown|Liens todown://" {
+		t.Fatalf("UninstallPlan = %q", got)
+	}
+}
+
+func TestUninstallStopsOnConversion(t *testing.T) {
+	h := configured()
+	h.downloads = []core.APIDownload{{Hash: "abc", Job: &core.APIJobInfo{State: "processing"}}}
+	s, a, steps := uninstallSettings(h)
+	err := s.Uninstall(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "conversion") {
+		t.Fatalf("Uninstall = %v", err)
+	}
+	if strings.Join(*steps, "|") != "hold true|hold false" || h.shutdown || len(h.deleted) != 0 {
+		t.Fatalf("rien ne devait être retiré : %q shutdown=%v deleted=%q", *steps, h.shutdown, h.deleted)
+	}
+	if !a.on {
+		t.Fatal("ouverture à la connexion désactivée malgré l'échec")
+	}
+}
+
+func TestUninstallDisablesAutostartThenQuits(t *testing.T) {
+	h := configured()
+	h.downloads = []core.APIDownload{{Hash: "abc", Job: &core.APIJobInfo{State: "pending"}}}
+	s, a, steps := uninstallSettings(h)
+	if err := s.Uninstall(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if a.on {
+		t.Fatal("ouverture à la connexion toujours active")
+	}
+	if !h.shutdown || strings.Join(h.deleted, ",") != "abc" {
+		t.Fatalf("téléchargements non arrêtés : shutdown=%v deleted=%q", h.shutdown, h.deleted)
+	}
+	if strings.Join(*steps, "|") != "hold true|run "+s.exe+"|quit" {
+		t.Fatalf("étapes = %q", *steps)
+	}
+}
+
+func TestUninstallShowsErrorsAndStays(t *testing.T) {
+	s, _, steps := uninstallSettings(configured())
+	s.uninstallRun = func(string) []error {
+		*steps = append(*steps, "run")
+		return []error{errors.New("app todown : refusé"), errors.New("identifiants : verrouillé")}
+	}
+	err := s.Uninstall(context.Background())
+	if err == nil || err.Error() != "app todown : refusé\nidentifiants : verrouillé" {
+		t.Fatalf("Uninstall = %v", err)
+	}
+	if strings.Join(*steps, "|") != "hold true|run" {
+		t.Fatalf("quit appelé malgré les erreurs : %q", *steps)
 	}
 }

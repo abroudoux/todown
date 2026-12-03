@@ -196,7 +196,15 @@ func shownVersion(v string) string {
 // no longer answers.
 func (c *Client) stopHost(ctx context.Context) error {
 	v := shownVersion(c.version)
-	refused := fmt.Errorf("une autre version de todown (%s) tourne déjà et ne s'arrête pas : quitte-la (ou attends la fin de ses téléchargements) puis réessaie", v)
+	return c.shutdown(ctx, fmt.Errorf("une autre version de todown (%s) tourne déjà et ne s'arrête pas : quitte-la (ou attends la fin de ses téléchargements) puis réessaie", v))
+}
+
+// Shutdown asks the host to stop and waits until it no longer answers.
+func (c *Client) Shutdown(ctx context.Context) error {
+	return c.shutdown(ctx, errors.New("todown ne s'arrête pas : quitte-le puis réessaie"))
+}
+
+func (c *Client) shutdown(ctx context.Context, refused error) error {
 	sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	resp, err := c.try(sctx, "POST", "shutdown", nil)
 	cancel()

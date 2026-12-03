@@ -107,7 +107,7 @@ func downloadCmd(args []string) int {
   todown retry             relance les films en échec
   todown clean             retire les films terminés/en échec de la liste
   todown install           relance auto du suivi par launchd (macOS: session + toutes les 30 min)
-  todown uninstall         retire la relance auto
+  todown uninstall         désinstalle todown (garde les films)
   todown finish [-imdb tt0133093] [-o dossier] <fichier-ou-dossier-du-film>
   todown subs <film.mkv>...
                            ajoute à un film terminé les sous-titres FR/EN qui manquent

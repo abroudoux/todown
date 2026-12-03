@@ -25,6 +25,9 @@ type fakeHost struct {
 	pings       int
 	reinstalled bool
 	running     string // engine of the running host ("" = state.Engine)
+	downloads   []core.APIDownload
+	deleted     []string
+	shutdown    bool
 }
 
 func (f *fakeHost) Status(context.Context) (core.APIStatus, error) {
@@ -34,7 +37,22 @@ func (f *fakeHost) Status(context.Context) (core.APIStatus, error) {
 	if run == "" {
 		run = f.state.Engine
 	}
-	return core.APIStatus{Engine: run, EngineConfigured: f.state.Engine}, nil
+	return core.APIStatus{Engine: run, EngineConfigured: f.state.Engine, Downloads: f.downloads}, nil
+}
+
+func (f *fakeHost) Delete(_ context.Context, hashes ...string) (core.DeleteResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, hashes...)
+	f.downloads = nil
+	return core.DeleteResult{Deleted: len(hashes)}, nil
+}
+
+func (f *fakeHost) Shutdown(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.shutdown = true
+	return nil
 }
 
 func (f *fakeHost) SetupState(context.Context) (setup.SetupState, error) {

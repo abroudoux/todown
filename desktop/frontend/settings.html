@@ -81,6 +81,16 @@
       <p class="error hint" id="autostart-error" hidden></p>
       <p class="muted hint" id="autostart-note"></p>
 
+      <h2>Version</h2>
+      <div class="group">
+        <div class="line">
+          <span class="name" id="version"></span>
+          <button type="button" class="btn" id="update-check" hidden>Rechercher une mise à jour</button>
+        </div>
+      </div>
+      <p class="notice ok hint" id="update-uptodate" hidden></p>
+      <p class="error hint" id="update-error" hidden></p>
+
       <details id="advanced">
         <summary>Avancé</summary>
         <h2>Moteur de téléchargement</h2>
@@ -89,6 +99,11 @@
         <p class="error hint" id="engine-error" hidden></p>
         <p class="muted hint" id="engine-note"></p>
       </details>
+
+      <h2>Désinstaller</h2>
+      <div class="inline-actions">
+        <button type="button" class="btn primary danger" id="uninstall">Désinstaller todown…</button>
+      </div>
     </div>
   </main>
 
@@ -101,6 +116,18 @@
         <button type="submit" class="btn primary danger" value="ok" autofocus>Supprimer</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="uninstall-confirm" class="alert">
+    <h2>Désinstaller todown ?</h2>
+    <p class="muted">todown arrête les téléchargements en cours, puis retire :</p>
+    <ul class="uninstall-plan" id="uninstall-plan"></ul>
+    <p><strong>Tes films (.mkv) et leur dossier sont gardés.</strong></p>
+    <div class="actions">
+      <span class="muted" id="uninstall-busy" hidden>Désinstallation…</span>
+      <button type="button" class="btn" id="uninstall-cancel">Annuler</button>
+      <button type="button" class="btn primary danger" id="uninstall-ok">Désinstaller</button>
+    </div>
+    <p class="error hint pre" id="uninstall-error" hidden></p>
   </dialog>
   <script type="module" src="/settings.ts"></script>
 </body>

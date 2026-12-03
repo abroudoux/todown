@@ -5,7 +5,6 @@ package cli
 import (
 	"bytes"
 	"encoding/xml"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/abroudoux/todown/internal/jobs"
+	"github.com/abroudoux/todown/internal/uninstall"
 )
 
 const agentLabel = "com.todown.watcher"
@@ -43,7 +43,8 @@ func installCmd() int {
 	return 0
 }
 
-// Agent of the former daily list sync, removed on install and uninstall.
+// Agent of the former daily list sync, removed on install (and with the
+// other agents by uninstall.RemoveAgents).
 const legacyListAgentLabel = "com.todown.lists"
 
 func installAgent() error {
@@ -56,7 +57,7 @@ func installAgent() error {
 		okStyle.Render("✓"), agentInterval/60)
 	fmt.Printf("  %s\n", dimStyle.Render(path))
 	fmt.Printf("  %s\n", dimStyle.Render("si tu changes tes variables TRANSMISSION_*, relance: todown install"))
-	return removeAgent(legacyListAgentLabel)
+	return uninstall.RemoveAgent(legacyListAgentLabel)
 }
 
 // writeAgent writes and (re)loads a LaunchAgent running todown with args,
@@ -108,25 +109,6 @@ func writeAgent(label string, args []string, schedule string) (string, error) {
 		return "", fmt.Errorf("launchctl bootstrap: %v %s", err, strings.TrimSpace(string(out)))
 	}
 	return path, nil
-}
-
-func removeAgent(label string) error {
-	_ = exec.Command("launchctl", "bootout", launchdDomain()+"/"+label).Run()
-	err := os.Remove(plistPath(label))
-	if os.IsNotExist(err) {
-		return nil
-	}
-	return err
-}
-
-func uninstallCmd() int {
-	err := errors.Join(removeAgent(agentLabel), removeAgent(legacyListAgentLabel))
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s %v\n", errStyle.Render("✗"), err)
-		return 1
-	}
-	fmt.Printf("%s relance automatique désinstallée\n", okStyle.Render("✓"))
-	return 0
 }
 
 // agentSupported: the relaunch agent exists on macOS only.

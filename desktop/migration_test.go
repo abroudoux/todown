@@ -52,6 +52,14 @@ func TestMigrationErrorStopsTheHost(t *testing.T) {
 	}
 }
 
+func TestHeldHostIsNotReached(t *testing.T) {
+	h := &sharedHost{}
+	h.hold(true)
+	if _, err := h.get(context.Background()); !errors.Is(err, errUninstalling) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestStatusCarriesMigrationNotices(t *testing.T) {
 	s, _ := newTodown(newFakeCore())
 	if v, err := s.Status(context.Background()); err != nil || v.Notices == nil || len(v.Notices) != 0 {

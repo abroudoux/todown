@@ -3,8 +3,8 @@
 // (every label, badge and line comes from Go) and calls it; it never reads
 // the clipboard.
 import { Events } from "@wailsio/runtime";
-import { Todown, type ListFilm, type MainView, type Preview, type Row } from "./bindings/github.com/abroudoux/todown/desktop";
-import { LinkOpen, MenuAdd, MenuDeleteSelection } from "./bindings/events";
+import { Todown, Updates, type ListFilm, type MainView, type Preview, type Row, type UpdateOffer as Offer } from "./bindings/github.com/abroudoux/todown/desktop";
+import { LinkOpen, MenuAdd, MenuDeleteSelection, UpdateOffer, UpdateProgress } from "./bindings/events";
 import { Selection, isContextClick, toggleKey } from "./selection";
 import { guardDrops, textIntoField } from "./nodrop";
 
@@ -805,6 +805,106 @@ async function openPendingLink() {
 Events.On(LinkOpen, () => void openPendingLink());
 Events.On(MenuDeleteSelection, () => {
   if (started) requestDelete();
+});
+
+// --- Update (offered by Go at launch, every 24 h, or from the settings) ---
+
+let offer: Offer | null = null;
+let updating = false;
+// dismissed: the version closed with Échap (no « Plus tard »); the pending
+// offer is not shown again on focus, only by the next check.
+let dismissed = "";
+
+// renderNotes shows the release notes as text, "- " lines as a list.
+function renderNotes(notes: string) {
+  const box = $("update-notes");
+  box.replaceChildren();
+  let list: HTMLUListElement | null = null;
+  for (const raw of notes.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("- ")) {
+      if (!list) list = box.appendChild(el("ul"));
+      list.append(el("li", "", line.slice(2)));
+    } else {
+      list = null;
+      if (line !== "") box.append(el("p", "", line));
+    }
+  }
+  box.hidden = box.childElementCount === 0;
+}
+
+function showOffer(o: Offer) {
+  const d = $<HTMLDialogElement>("update-sheet");
+  if (updating || (d.open && offer?.version === o.version)) return;
+  offer = o;
+  $("update-title").textContent = o.title;
+  renderNotes(o.notes);
+  $("update-progress").hidden = true;
+  $("update-actions").hidden = false;
+  setText("update-error", "");
+  if (!d.open) d.showModal();
+}
+
+// showPending shows the offer an automatic check found while the window was
+// closed or hidden (its event reached no one).
+async function showPending() {
+  try {
+    const o = await Updates.Pending();
+    if (o && o.version !== dismissed) showOffer(o);
+  } catch {
+    // Shown again at the next focus or check.
+  }
+}
+
+$("update-later").addEventListener("click", async () => {
+  const d = $<HTMLDialogElement>("update-sheet");
+  if (offer) {
+    try {
+      await Updates.Later(offer.version);
+    } catch (err) {
+      setText("update-error", message(err));
+      return;
+    }
+  }
+  d.close();
+});
+$("update-install").addEventListener("click", async () => {
+  updating = true;
+  setText("update-error", "");
+  $("update-actions").hidden = true;
+  $("update-progress").hidden = false;
+  $("update-progress-fill").style.width = "0%";
+  $("update-progress-text").textContent = "Téléchargement…";
+  try {
+    await Updates.Install(); // quits todown once the new version is in place
+  } catch (err) {
+    $("update-progress").hidden = true;
+    $("update-actions").hidden = false;
+    setText("update-error", message(err));
+  } finally {
+    updating = false;
+  }
+});
+// No closing while it installs.
+$("update-sheet").addEventListener("cancel", (e) => {
+  if (updating) e.preventDefault();
+  else if (offer) dismissed = offer.version;
+});
+Events.On(UpdateOffer, (ev) => {
+  dismissed = "";
+  showOffer(ev.data);
+});
+window.addEventListener("focus", () => void showPending());
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void showPending();
+});
+void showPending();
+Events.On(UpdateProgress, (ev) => {
+  const p = ev.data;
+  if (p.total > 0) {
+    $("update-progress-fill").style.width = Math.min(100, Math.round((p.done / p.total) * 100)) + "%";
+  }
+  $("update-progress-text").textContent = p.total > 0 && p.done >= p.total ? "Installation…" : "Téléchargement…";
 });
 
 // --- Start ---

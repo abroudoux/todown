@@ -28,3 +28,13 @@ export const MenuDeleteSelection = "menu:delete-selection";
  */
 export const SetupProgress = "setup:progress";
 
+/**
+ * Name of the custom event "update:offer".
+ */
+export const UpdateOffer = "update:offer";
+
+/**
+ * Name of the custom event "update:progress".
+ */
+export const UpdateProgress = "update:progress";
+

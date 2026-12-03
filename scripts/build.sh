@@ -10,13 +10,27 @@
 #   scripts/build.sh --install  build, then install the app in ~/Applications
 #                               (rebuilt at launch when the sources change)
 #                               and the todown command in ~/.local/bin
+#   scripts/build.sh --release  build the exact version of VERSION (no -dev
+#                               suffix, no source fingerprint: no rebuild at
+#                               launch), the one scripts/release.sh publishes
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 INSTALL=0
-[[ "${1:-}" == "--install" ]] && INSTALL=1
+RELEASE=0
+for arg in "$@"; do
+  case "$arg" in
+    --install) INSTALL=1 ;;
+    --release) RELEASE=1 ;;
+    *) echo "✗ option inconnue : $arg" >&2; exit 1 ;;
+  esac
+done
+if [[ $INSTALL == 1 && $RELEASE == 1 ]]; then
+  echo "✗ --release et --install sont incompatibles : une version publiée ne s'installe pas depuis les sources" >&2
+  exit 1
+fi
 
 # Tools: Go (gvm), Node (Homebrew), wails3 (go install). A launch from the
 # app has a short PATH.
@@ -31,7 +45,8 @@ done
 
 step() { echo "→ $*"; }
 
-VERSION="$(tr -d '[:space:]' < VERSION)-dev.$(date +%s)"
+VERSION="$(tr -d '[:space:]' < VERSION)"
+[[ $RELEASE == 1 ]] || VERSION="$VERSION-dev.$(date +%s)"
 OUT="$ROOT/build"
 TMP="$ROOT/build/.tmp"
 rm -rf "$TMP"
@@ -48,10 +63,16 @@ if [[ "$(cat desktop/.task/bindings.sum 2>/dev/null)" != "$SUM" ]]; then
 fi
 (cd desktop/frontend && npm run build --silent >/dev/null)
 
-# The fingerprint is taken once the generated files are up to date.
-FINGERPRINT="$(go run ./scripts/fingerprint)"
-LDFLAGS="-w -s -X github.com/abroudoux/todown/internal/version.Version=$VERSION -X github.com/abroudoux/todown/internal/version.Fingerprint=$FINGERPRINT"
-step "version $VERSION (sources $FINGERPRINT)"
+# The fingerprint is taken once the generated files are up to date. A release
+# has none: it never rebuilds itself at launch.
+LDFLAGS="-w -s -X github.com/abroudoux/todown/internal/version.Version=$VERSION"
+if [[ $RELEASE == 1 ]]; then
+  step "version $VERSION (publiée)"
+else
+  FINGERPRINT="$(go run ./scripts/fingerprint)"
+  LDFLAGS="$LDFLAGS -X github.com/abroudoux/todown/internal/version.Fingerprint=$FINGERPRINT"
+  step "version $VERSION (sources $FINGERPRINT)"
+fi
 
 step "macOS"
 SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk

@@ -6,7 +6,7 @@ desktop/frontend/node_modules/
 desktop/.task/
 /todown
 /dist/
-/build/.tmp/
+/build/
 desktop/*.syso
 
 # secrets et fichiers locaux

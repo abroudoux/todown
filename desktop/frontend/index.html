@@ -249,6 +249,22 @@
       </form>
     </dialog>
   </div>
+
+  <!-- Nouvelle version : hors de #home, pour s'afficher aussi pendant
+       l'accueil. Échap ferme sans rien retenir. -->
+  <dialog id="update-sheet" class="sheet">
+    <h2 id="update-title"></h2>
+    <div id="update-notes" class="update-notes"></div>
+    <div id="update-progress" class="progress" hidden>
+      <div class="bar"><div class="fill" id="update-progress-fill"></div></div>
+      <p class="muted small" id="update-progress-text"></p>
+    </div>
+    <p class="error hint" id="update-error" hidden></p>
+    <div class="actions" id="update-actions">
+      <button type="button" class="btn" id="update-later">Plus tard</button>
+      <button type="button" class="btn primary" id="update-install" autofocus>Mettre à jour</button>
+    </div>
+  </dialog>
   <script type="module" src="/onboarding.ts"></script>
 </body>
 </html>

@@ -17,5 +17,3 @@ func installCmd() int {
 	fmt.Fprintln(os.Stderr, "todown install n'existe que sur macOS")
 	return 2
 }
-
-func uninstallCmd() int { return installCmd() }

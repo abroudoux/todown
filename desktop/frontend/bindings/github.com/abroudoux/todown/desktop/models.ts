@@ -422,6 +422,23 @@ export interface SettingsView {
     "autostart": boolean;
     "autostart_available": boolean;
     "autostart_note": string;
+
+    /**
+     * Version of todown: « Version 0.1.0 », or a development build (rebuilt
+     * from its sources, no update check).
+     */
+    "version": string;
+    "version_label": string;
+
+    /**
+     * « Rechercher une mise à jour »
+     */
+    "can_check_update": boolean;
+
+    /**
+     * « todown est à jour (0.1.0) »
+     */
+    "up_to_date_text": string;
 }
 
 /**
@@ -472,6 +489,27 @@ export enum ToolStatus {
      */
     ToolUnavailable = "unavailable",
 };
+
+/**
+ * UpdateOffer is a newer version proposed to the user.
+ */
+export interface UpdateOffer {
+    "version": string;
+    "notes": string;
+
+    /**
+     * « todown 0.2.0 est disponible »
+     */
+    "title": string;
+}
+
+/**
+ * UpdateProgress is one update:progress event (bytes).
+ */
+export interface UpdateProgress {
+    "done": number;
+    "total": number;
+}
 
 /**
  * Version is one line of the versions table of a film.

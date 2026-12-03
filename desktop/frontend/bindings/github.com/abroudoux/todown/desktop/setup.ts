@@ -120,3 +120,22 @@ export function Skip(): $CancellablePromise<void> {
 export function State(): $CancellablePromise<$models.OnboardingState> {
     return $Call.ByID(2917223540);
 }
+
+/**
+ * Uninstall is « Désinstaller » of the confirmation: it stops the downloads
+ * and the host (a film being converted stops it, and nothing is removed),
+ * turns off the opening with the session, removes everything but the films
+ * and quits. When something could not be removed, the app stays open and
+ * the errors are returned, one per line.
+ */
+export function Uninstall(): $CancellablePromise<void> {
+    return $Call.ByID(3427321983);
+}
+
+/**
+ * UninstallPlan lists what « Désinstaller todown… » removes, for the
+ * confirmation.
+ */
+export function UninstallPlan(): $CancellablePromise<string[] | null> {
+    return $Call.ByID(2223508280);
+}
