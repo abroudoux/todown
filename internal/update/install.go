@@ -211,6 +211,21 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	return os.Chmod(dst, mode) // OpenFile's mode is filtered by umask
 }
 
+// waitThen is the sh script that waits for process $1 to exit before running
+// the command that follows it, so the new version does not meet the old
+// one's single-instance lock.
+const waitThen = `while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec `
+
+// startRelaunch starts the waiter that launches target once this process has
+// exited, without waiting for it.
+func startRelaunch(target string) error {
+	cmd := relaunchCmd(os.Getpid(), target)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("relance de todown impossible : %w", err)
+	}
+	return cmd.Process.Release()
+}
+
 // installFile is Install for Windows and Linux: swap the binary in place,
 // then relaunch it.
 func installFile(downloaded, exe string) (func() error, error) {
@@ -221,5 +236,5 @@ func installFile(downloaded, exe string) (func() error, error) {
 		return nil, fmt.Errorf("remplacement de l'app impossible : %w", err)
 	}
 	_ = os.Remove(downloaded)
-	return func() error { return exec.Command(exe).Start() }, nil
+	return func() error { return startRelaunch(exe) }, nil
 }

@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -124,5 +126,24 @@ func TestInstallRenameSwapsBinary(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRelaunchWaitsForCurrentProcess(t *testing.T) {
+	isolate(t)
+	if AssetName(runtime.GOOS, runtime.GOARCH) == "" {
+		t.Skip("no update on this system")
+	}
+	target := filepath.Join(t.TempDir(), "todown.app")
+	cmd := relaunchCmd(4242, target)
+	args := strings.Join(cmd.Args, " ")
+	if !strings.Contains(args, "4242") || !strings.Contains(args, target) {
+		t.Errorf("args = %q, want pid and target", args)
+	}
+	if runtime.GOOS == "darwin" && !strings.Contains(args, "open -n") {
+		t.Errorf("args = %q, want open -n", args)
+	}
+	if cmd.SysProcAttr == nil {
+		t.Error("the waiter must be detached from the current process")
 	}
 }

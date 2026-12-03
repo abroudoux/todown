@@ -3,14 +3,19 @@ package update
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Install replaces the todown.app bundle holding exe with the one in the
 // downloaded .dmg and returns the function that opens the new version. The
 // new bundle is copied next to the old one first; the old one is only moved
 // aside once the copy is complete, and put back if the swap fails.
+// relaunch opens the new version once this process has exited: the caller
+// must quit right after calling it.
 func Install(downloaded, exe string) (func() error, error) {
 	if p, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = p
@@ -41,7 +46,7 @@ func Install(downloaded, exe string) (func() error, error) {
 	}
 	_ = os.RemoveAll(old)
 	_ = os.Remove(downloaded)
-	return func() error { return run("open", "-n", bundle) }, nil
+	return func() error { return startRelaunch(bundle) }, nil
 }
 
 // stage mounts the .dmg and copies its todown.app to staged. The image is
@@ -65,4 +70,12 @@ func stage(dmg, staged string) error {
 		return fmt.Errorf("la nouvelle version est incomplète")
 	}
 	return nil
+}
+
+// relaunchCmd waits in its own process group for pid to exit, then opens a
+// new instance of the bundle.
+func relaunchCmd(pid int, bundle string) *exec.Cmd {
+	cmd := exec.Command("/bin/sh", "-c", waitThen+`open -n "$2"`, "sh", strconv.Itoa(pid), bundle)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return cmd
 }
