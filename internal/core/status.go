@@ -42,6 +42,9 @@ func (c *Core) Status() (APIStatus, error) {
 	sort.Slice(torrents, func(a, b int) bool { return torrents[a].Added.After(torrents[b].Added) })
 	for _, t := range torrents {
 		h := strings.ToLower(t.Hash)
+		if c.analysing(h) {
+			continue // an opened .torrent, not a download yet
+		}
 		seen[h] = true
 		d := APIDownload{
 			Hash: h, Name: t.Name, State: torrentState(t), Progress: t.Progress,

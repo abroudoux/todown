@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/abroudoux/todown/internal/engine"
+	"github.com/abroudoux/todown/internal/torrentfile"
 )
 
 // Engine is an in-memory engine.Engine. Torrents added by magnet are
@@ -47,8 +48,25 @@ func (e *Engine) Put(t engine.Torrent) {
 	e.torrents[strings.ToLower(t.Hash)] = t
 }
 
+// AddMetainfo adds a .torrent: "downloading" with its files (none done)
+// until Put or PutFiles change them.
 func (e *Engine) AddMetainfo(data []byte, dir string) (string, error) {
-	return "", fmt.Errorf("enginetest: .torrent non pris en charge")
+	info, err := torrentfile.Parse(data)
+	if err != nil {
+		return "", err
+	}
+	h := strings.ToLower(info.Hash)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := e.torrents[h]; !ok {
+		e.torrents[h] = engine.Torrent{Hash: h, Name: info.Name, Path: dir + "/" + info.Name, State: engine.Downloading, Added: time.Now()}
+		var files []engine.File
+		for _, f := range info.Files {
+			files = append(files, engine.File{Index: f.Index, Path: f.Path, Size: f.Size})
+		}
+		e.files[h] = files
+	}
+	return h, nil
 }
 
 func (e *Engine) AddMagnet(uri, dir string) (string, error) {

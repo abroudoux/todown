@@ -32,6 +32,9 @@ const (
 	pollEvery    = 30 * time.Second
 )
 
+// sameDisk is paths.SameDisk, replaced by tests.
+var sameDisk = paths.SameDisk
+
 // ErrNoEngine means the call needs the torrent engine, which lives in
 // another process.
 var ErrNoEngine = errors.New("le moteur torrent tourne dans un autre processus : action impossible d'ici")
@@ -62,6 +65,13 @@ type Core struct {
 
 	afterList func() // test seam: runs after step reads the queue
 
+	// Torrents being analysed (OpenTorrent), by hash: in the engine but
+	// not downloads yet.
+	tmu           sync.Mutex
+	sessions      map[string]*torrentSession
+	metaWait      time.Duration // how long the metadata files are waited for
+	metaPollEvery time.Duration
+
 	// Run's state.
 	unreachableSince time.Time
 	lastPaused       atomic.Bool // global pause last applied to the engine
@@ -80,6 +90,10 @@ func New(cfg config.Config, eng engine.Engine) *Core {
 		UploadKBps: DefaultUploadKBps,
 		minFree:    minFreeBytes,
 		kick:       make(chan struct{}, 1),
+
+		sessions:      map[string]*torrentSession{},
+		metaWait:      metaWait,
+		metaPollEvery: metaPollEvery,
 	}
 	c.finish = c.Finish
 	c.awake = &keepAwake{logf: c.logf}
@@ -141,7 +155,7 @@ func downloadsDir(outDir string) string {
 		return d
 	}
 	def := paths.DownloadsDir()
-	if outDir == "" || paths.SameDisk(outDir, def) {
+	if outDir == "" || sameDisk(outDir, def) {
 		return def
 	}
 	return filepath.Join(outDir, ".todown-downloads")

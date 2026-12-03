@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/zalando/go-keyring"
 
 	"github.com/abroudoux/todown/internal/config"
@@ -504,5 +507,62 @@ func TestRestart(t *testing.T) {
 	}
 	if err := c.Ping(ctx); err != nil {
 		t.Fatalf("client après Restart: %v", err)
+	}
+}
+
+// writeTorrent makes a .torrent of one video, with no year in its name:
+// nothing to look up on the network.
+func writeTorrent(t *testing.T, name string) (string, string) {
+	t.Helper()
+	info := metainfo.Info{Name: name, PieceLength: 16384, Files: []metainfo.FileInfo{{Length: 300 << 20, Path: []string{"clip.mp4"}}}}
+	info.Pieces = make([]byte, 20*((300<<20)/16384))
+	ib, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := bencode.Marshal(metainfo.MetaInfo{InfoBytes: ib})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), name+".torrent")
+	os.WriteFile(p, data, 0o644)
+	mi, _ := metainfo.Load(bytes.NewReader(data))
+	return p, mi.HashInfoBytes().HexString()
+}
+
+func TestTorrentCalls(t *testing.T) {
+	isolate(t)
+	t.Cleanup(func() { killHost(t) })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, err := Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, h := writeTorrent(t, "Clip_Sans_Annee")
+	prev, err := c.OpenTorrent(ctx, p)
+	if err != nil || prev.Hash != h || prev.Name != "Clip_Sans_Annee" || len(prev.Videos) != 1 {
+		t.Fatalf("OpenTorrent = %+v, %v", prev, err)
+	}
+	if got, err := c.TorrentPreview(ctx, h); err != nil || got.Hash != h {
+		t.Fatalf("TorrentPreview = %+v, %v", got, err)
+	}
+	if err := c.CancelTorrent(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.TorrentPreview(ctx, h); err == nil {
+		t.Fatal("aperçu d'une analyse annulée")
+	}
+	if _, err := c.OpenTorrent(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "films")
+	j, err := c.StartTorrent(ctx, h, out, "")
+	if err != nil || j.Hash != h || j.Name != "Clip Sans Annee" {
+		t.Fatalf("StartTorrent = %+v, %v", j, err)
+	}
+	st, err := c.Status(ctx)
+	if err != nil || len(st.Downloads) != 1 || st.Downloads[0].Job == nil {
+		t.Fatalf("status = %+v, %v", st.Downloads, err)
 	}
 }

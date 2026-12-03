@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anacrolix/torrent/bencode"
+	"github.com/anacrolix/torrent/metainfo"
 	"github.com/zalando/go-keyring"
 
 	"github.com/abroudoux/todown/internal/config"
@@ -525,5 +527,87 @@ func TestStatusSaysWhenHostIsBusy(t *testing.T) {
 	r.call(t, "POST", "setup/engine", map[string]string{"engine": "transmission"})
 	if _, body := r.call(t, "GET", "status", nil); !strings.Contains(string(body), `"engine":"embedded"`) || !strings.Contains(string(body), `"engine_configured":"transmission"`) {
 		t.Fatalf("moteur choisi: %s", body)
+	}
+}
+
+// writeTorrent makes a .torrent with two files: a video and a .nfo. Its name
+// has no year: nothing to look up on the network.
+func writeTorrent(t *testing.T, name string) (string, string) {
+	t.Helper()
+	info := metainfo.Info{Name: name, PieceLength: 16384, Files: []metainfo.FileInfo{
+		{Length: 300 << 20, Path: []string{"clip.mp4"}},
+		{Length: 512, Path: []string{"info.nfo"}},
+	}}
+	info.Pieces = make([]byte, 20*(((300<<20)+512+16383)/16384))
+	ib, err := bencode.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := bencode.Marshal(metainfo.MetaInfo{InfoBytes: ib})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), name+".torrent")
+	os.WriteFile(p, data, 0o644)
+	mi, _ := metainfo.Load(bytes.NewReader(data))
+	return p, mi.HashInfoBytes().HexString()
+}
+
+func TestTorrentRoutes(t *testing.T) {
+	isolate(t)
+	eng := enginetest.New()
+	c := newCore(t, eng)
+	r := start(t, &Server{Core: c})
+	p, h := writeTorrent(t, "Clip_Sans_Annee")
+
+	code, body := r.call(t, "POST", "torrent/open", map[string]string{"path": p})
+	var prev core.APITorrentPreview
+	if code != 200 || json.Unmarshal(body, &prev) != nil || prev.Hash != h || !prev.Searching || len(prev.Videos) != 1 {
+		t.Fatalf("torrent/open = %d %s", code, body)
+	}
+	if w, _ := eng.Wanted(h); len(w) != 1 || w[0] != 1 {
+		t.Fatalf("fichiers voulus pendant l'analyse = %v", w)
+	}
+	want, _ := c.TorrentPreview(h)
+	if code, body := r.call(t, "GET", "torrent/preview?hash="+h, nil); code != 200 || !bytes.Equal(body, encode(want)) {
+		t.Fatalf("torrent/preview = %d %s", code, body)
+	}
+	if code, body := r.call(t, "POST", "torrent/cancel", map[string]string{"hash": h}); code != 200 || string(body) != "{\"ok\":true}\n" {
+		t.Fatalf("torrent/cancel = %d %s", code, body)
+	}
+	if _, err := eng.Get(h); err == nil {
+		t.Fatal("torrent annulé resté dans le moteur")
+	}
+	if code, _ := r.call(t, "GET", "torrent/preview?hash="+h, nil); code < 400 {
+		t.Fatalf("aperçu d'une analyse annulée = %d", code)
+	}
+
+	r.call(t, "POST", "torrent/open", map[string]string{"path": p})
+	out := filepath.Join(t.TempDir(), "films")
+	code, body = r.call(t, "POST", "torrent/start", map[string]string{"hash": h, "out_dir": out})
+	var j core.APIJob
+	if code != 200 || json.Unmarshal(body, &j) != nil || j.Hash != h || j.Name != "Clip Sans Annee" {
+		t.Fatalf("torrent/start = %d %s", code, body)
+	}
+	if w, _ := eng.Wanted(h); len(w) != 1 || w[0] != 0 {
+		t.Fatalf("fichiers voulus après Télécharger = %v", w)
+	}
+	if l, _ := jobs.List(); len(l) != 1 || l[0].OutDir != out {
+		t.Fatalf("jobs = %+v", l)
+	}
+}
+
+// An analysis left by a host that stopped is removed by the next one.
+func TestServeDropsStaleAnalyses(t *testing.T) {
+	isolate(t)
+	eng := enginetest.New()
+	c := newCore(t, eng)
+	p, h := writeTorrent(t, "Clip_Sans_Annee")
+	if _, err := c.OpenTorrent(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	start(t, &Server{Core: newCore(t, eng)})
+	if _, err := eng.Get(h); err == nil {
+		t.Fatal("analyse abandonnée restée dans le moteur")
 	}
 }

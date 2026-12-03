@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -442,6 +443,32 @@ func (c *Client) ClearMissing(ctx context.Context) error {
 
 func (c *Client) RemoveMissing(ctx context.Context, ids ...string) error {
 	return c.do(ctx, "POST", "missing-remove", map[string]any{"ids": ids}, nil)
+}
+
+// OpenTorrent starts the analysis of the .torrent at path in the host
+// (a path of this computer: the host runs on it).
+func (c *Client) OpenTorrent(ctx context.Context, path string) (core.APITorrentPreview, error) {
+	var p core.APITorrentPreview
+	return p, c.do(ctx, "POST", "torrent/open", map[string]string{"path": path}, &p)
+}
+
+// TorrentPreview is where the analysis of an opened torrent stands.
+func (c *Client) TorrentPreview(ctx context.Context, hash string) (core.APITorrentPreview, error) {
+	var p core.APITorrentPreview
+	return p, c.do(ctx, "GET", "torrent/preview?hash="+url.QueryEscape(hash), nil, &p)
+}
+
+// StartTorrent downloads an analysed torrent into outDir ("" = the films
+// folder), as the film of the Letterboxd link letterboxd when given.
+func (c *Client) StartTorrent(ctx context.Context, hash, outDir, letterboxd string) (core.APIJob, error) {
+	var j core.APIJob
+	in := map[string]string{"hash": hash, "out_dir": outDir, "letterboxd": letterboxd}
+	return j, c.do(ctx, "POST", "torrent/start", in, &j)
+}
+
+// CancelTorrent ends the analysis of an opened torrent and removes it.
+func (c *Client) CancelTorrent(ctx context.Context, hash string) error {
+	return c.do(ctx, "POST", "torrent/cancel", map[string]string{"hash": hash}, nil)
 }
 
 // Clean forgets the finished and failed films; it returns how many.

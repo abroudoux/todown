@@ -42,6 +42,10 @@
 //	POST /setup/opensubtitles/clear {"ok":true}: forgets the stored account
 //	POST /setup/engine {engine}     {"ok":true}: used from the host's next start
 //	POST /setup/finish              {"ok":true}
+//	POST /torrent/open {path}       core.APITorrentPreview: starts the analysis of a .torrent
+//	GET  /torrent/preview?hash=     core.APITorrentPreview (the app polls it)
+//	POST /torrent/start {hash, out_dir?, letterboxd?}  core.APIJob
+//	POST /torrent/cancel {hash}     {"ok":true}
 //
 // A failure answers {"error": "…"} with a 4xx or 5xx status.
 package server
@@ -200,6 +204,10 @@ func (s *Server) Serve(ctx context.Context) error {
 		return err
 	} else if n > 0 {
 		s.Logf("%d film(s) interrompu(s) remis en attente", n)
+	}
+	// .torrent analyses of the previous host: no window waits for them.
+	if n := c.DropStaleAnalyses(); n > 0 {
+		s.Logf("%d analyse(s) de .torrent abandonnée(s) retirée(s)", n)
 	}
 
 	tok := make([]byte, 32)
@@ -386,6 +394,14 @@ type (
 	engineReq struct {
 		Engine string `json:"engine"`
 	}
+	openReq struct {
+		Path string `json:"path"`
+	}
+	torrentStartReq struct {
+		Hash       string `json:"hash"`
+		OutDir     string `json:"out_dir,omitempty"`
+		Letterboxd string `json:"letterboxd,omitempty"`
+	}
 	loginReq struct {
 		APIKey string `json:"api_key"`
 		User   string `json:"user"`
@@ -488,6 +504,16 @@ func (s *Server) routes(mux *http.ServeMux, workCtx context.Context) {
 		n, err := c.Retry()
 		return map[string]int{"retried": n}, err
 	})
+
+	handle(mux, "POST /torrent/open", func(in openReq) (any, error) { return c.OpenTorrent(workCtx, in.Path) })
+	mux.HandleFunc("GET /torrent/preview", func(w http.ResponseWriter, r *http.Request) {
+		p, err := c.TorrentPreview(r.URL.Query().Get("hash"))
+		answer(w, p, err)
+	})
+	handle(mux, "POST /torrent/start", func(in torrentStartReq) (any, error) {
+		return c.StartTorrent(in.Hash, in.OutDir, in.Letterboxd)
+	})
+	handle(mux, "POST /torrent/cancel", func(in hashReq) (any, error) { return okResp, c.CancelTorrent(in.Hash) })
 
 	handle(mux, "GET /setup/state", func(struct{}) (any, error) { return setup.State(), nil })
 	mux.HandleFunc("POST /setup/install", s.handleInstall)

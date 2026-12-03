@@ -138,3 +138,16 @@ type Film struct {
 }
 
 func (f Film) name() string { return filmLabel(f.Title, f.Year) }
+
+// APITorrentPreview is where the analysis of an opened .torrent stands: the
+// film recognized so far (nil when none), its videos, and whether the
+// metadata files inside the torrent are still being read.
+type APITorrentPreview struct {
+	Hash      string   `json:"hash"`
+	Name      string   `json:"name"`
+	Size      int64    `json:"size"`
+	Videos    []string `json:"videos"`
+	Film      *APIFilm `json:"film,omitempty"`
+	Searching bool     `json:"searching"`
+	Note      string   `json:"note"`
+}
