@@ -449,6 +449,9 @@ input.wide { width: 100%; }
   margin-top: 18px;
 }
 .btn.danger { background: var(--danger); border-color: var(--danger); }
+.uninstall-plan { margin: 0 0 12px; padding-left: 20px; }
+.uninstall-plan li { margin: 2px 0; }
+#uninstall-busy { margin-right: auto; }
 
 .film-head, .list-head { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
 .film-head h2, .list-head h2 { font-size: 18px; margin: 0 0 2px; }

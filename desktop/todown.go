@@ -470,6 +470,19 @@ type sharedHost struct {
 	c  *client.Client
 	// before runs before the first connection (waits for the migration).
 	before func(ctx context.Context) error
+	// held: todown is being uninstalled; nothing may reach (and so start
+	// again) the host.
+	held bool
+}
+
+// errUninstalling is what the services get while todown is uninstalled.
+var errUninstalling = errors.New("todown est en cours de désinstallation")
+
+// hold stops (held) or allows again the connections to the host.
+func (h *sharedHost) hold(held bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.held = held
 }
 
 func (h *sharedHost) get(ctx context.Context) (*client.Client, error) {
@@ -480,6 +493,9 @@ func (h *sharedHost) get(ctx context.Context) (*client.Client, error) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.held {
+		return nil, errUninstalling
+	}
 	if h.c == nil {
 		c, err := client.Connect(ctx)
 		if err != nil {

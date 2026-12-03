@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/abroudoux/todown/internal/setup"
+	"github.com/abroudoux/todown/internal/uninstall"
 	"github.com/abroudoux/todown/internal/version"
 )
 
@@ -256,4 +257,58 @@ func (s *Setup) SetAutostart(on bool) error {
 		return fmt.Errorf("lancement au démarrage de la session : %w", err)
 	}
 	return nil
+}
+
+// UninstallPlan lists what « Désinstaller todown… » removes, for the
+// confirmation.
+func (s *Setup) UninstallPlan() []string {
+	var labels []string
+	for _, it := range s.uninstallPlan(s.exe) {
+		labels = append(labels, it.Label)
+	}
+	return labels
+}
+
+// Uninstall is « Désinstaller » of the confirmation: it stops the downloads
+// and the host (a film being converted stops it, and nothing is removed),
+// turns off the opening with the session, removes everything but the films
+// and quits. When something could not be removed, the app stays open and
+// the errors are returned, one per line.
+func (s *Setup) Uninstall(ctx context.Context) error {
+	h, err := s.hostFor(ctx)
+	if err != nil {
+		return err
+	}
+	// From here nothing may start the host again (the main window, the
+	// keep-alive): it would come back while its folders are removed.
+	s.hold(true)
+	s.mu.Lock()
+	s.host = nil
+	s.mu.Unlock()
+	if err := uninstall.StopDownloads(ctx, h); err != nil {
+		s.hold(false)
+		return err
+	}
+	var errs []error
+	if s.autostart != nil {
+		if on, err := s.autostart.IsEnabled(); err == nil && on {
+			if err := s.autostart.Disable(); err != nil {
+				errs = append(errs, fmt.Errorf("lancement au démarrage de la session : %w", err))
+			}
+		}
+	}
+	errs = append(errs, s.uninstallRun(s.exe)...)
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	if s.quit != nil {
+		s.quit()
+	}
+	return nil
+}
+
+func (s *Setup) hold(held bool) {
+	if s.holdHost != nil {
+		s.holdHost(held)
+	}
 }

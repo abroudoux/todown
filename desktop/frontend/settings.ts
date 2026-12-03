@@ -254,6 +254,50 @@ async function setEngine(engine: string) {
   await refresh();
 }
 
+// « Désinstaller todown… »: the confirmation lists what goes; Go stops the
+// downloads, removes everything but the films and quits (or returns what
+// could not be removed, shown under the buttons).
+let uninstalling = false;
+$("uninstall").addEventListener("click", async () => {
+  setText("uninstall-error", "");
+  $("uninstall-busy").hidden = true;
+  let plan: string[] = [];
+  try {
+    plan = (await Setup.UninstallPlan()) ?? [];
+  } catch (err) {
+    setText("uninstall-error", message(err));
+  }
+  $("uninstall-plan").replaceChildren(
+    ...plan.map((label) => {
+      const li = document.createElement("li");
+      li.textContent = label;
+      return li;
+    }),
+  );
+  $<HTMLDialogElement>("uninstall-confirm").showModal();
+});
+$("uninstall-cancel").addEventListener("click", () => $<HTMLDialogElement>("uninstall-confirm").close());
+$("uninstall-confirm").addEventListener("cancel", (e) => {
+  if (uninstalling) e.preventDefault(); // Escape does not close it meanwhile
+});
+$("uninstall-ok").addEventListener("click", async () => {
+  uninstalling = true;
+  setText("uninstall-error", "");
+  $("uninstall-busy").hidden = false;
+  $<HTMLButtonElement>("uninstall-ok").disabled = true;
+  $<HTMLButtonElement>("uninstall-cancel").disabled = true;
+  try {
+    await Setup.Uninstall(); // quits the app when it succeeds
+  } catch (err) {
+    setText("uninstall-error", message(err));
+  } finally {
+    uninstalling = false;
+    $("uninstall-busy").hidden = true;
+    $<HTMLButtonElement>("uninstall-ok").disabled = false;
+    $<HTMLButtonElement>("uninstall-cancel").disabled = false;
+  }
+});
+
 document.addEventListener("contextmenu", (e) => {
   if (!(e.target as HTMLElement).closest("input")) e.preventDefault();
 });

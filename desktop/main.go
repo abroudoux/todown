@@ -145,6 +145,8 @@ func main() {
 		},
 	})
 	setupService.autostart = app.Autostart
+	setupService.holdHost = host.hold
+	setupService.quit = func() { app.Quit() }
 	setupService.migration = mig
 	todownService.migration = mig
 

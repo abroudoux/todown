@@ -14,6 +14,7 @@ import (
 	"github.com/abroudoux/todown/internal/opensubtitles"
 	"github.com/abroudoux/todown/internal/setup"
 	"github.com/abroudoux/todown/internal/tools"
+	"github.com/abroudoux/todown/internal/uninstall"
 )
 
 // ProgressEvent carries the progress of InstallMissing (a Progress).
@@ -39,6 +40,9 @@ type setupHost interface {
 	// Status tells the engine the host runs (settings).
 	Status(ctx context.Context) (core.APIStatus, error)
 	Ping(ctx context.Context) error
+	// Delete and Shutdown stop the downloads before an uninstall.
+	Delete(ctx context.Context, hashes ...string) (core.DeleteResult, error)
+	Shutdown(ctx context.Context) error
 }
 
 // Setup is the Wails service of the first-launch onboarding. It is a
@@ -55,6 +59,17 @@ type Setup struct {
 	// migration of an older todown, shown while loading.
 	migration *migration
 
+	// Uninstall: exe is this app's executable; uninstallPlan and
+	// uninstallRun are uninstall.Plan and uninstall.Run (replaced by the
+	// tests); holdHost stops (true) or allows again the connections to the
+	// host, so that nothing starts it again while uninstalling; quit closes
+	// the app once everything is removed.
+	exe           string
+	uninstallPlan func(exe string) []uninstall.Item
+	uninstallRun  func(exe string) []error
+	holdHost      func(held bool)
+	quit          func()
+
 	mu   sync.Mutex
 	host setupHost
 }
@@ -70,7 +85,11 @@ type autostarter interface {
 // NewSetup reaches the host through connect (shared with Todown).
 func NewSetup(connect func(ctx context.Context) (setupHost, error), emit func(name string, data any), pickDir func(title, start string) (string, error), autostart autostarter) *Setup {
 	home, _ := os.UserHomeDir()
-	return &Setup{connect: connect, emit: emit, pickDir: pickDir, autostart: autostart, home: home}
+	exe, _ := os.Executable()
+	return &Setup{
+		connect: connect, emit: emit, pickDir: pickDir, autostart: autostart, home: home,
+		exe: exe, uninstallPlan: uninstall.Plan, uninstallRun: uninstall.Run,
+	}
 }
 
 // ToolStatus is the state of a tool on the tools screen.
