@@ -379,18 +379,26 @@ func TestDownloadsDirFollowsDestinationDisk(t *testing.T) {
 	}
 }
 
-func TestAddWhilePausedStaysPaused(t *testing.T) {
+func TestAddEndsGlobalPause(t *testing.T) {
 	isolate(t)
 	fe := newFakeEngine()
 	c, _, _ := newTest(t, fe)
 	c.HTTP = fakeWeb(testMetainfo(t, "Faces.mkv"))
+	fe.torrents["ancien"] = &engine.Torrent{Hash: "ancien", State: engine.Paused}
 	jobs.SetPaused(true)
+	c.lastPaused.Store(true)
 	j, err := c.Add("https://letterboxd.com/film/faces/", "ABCDEF0123456789ABCDEF0123456789ABCDEF01")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(fe.stopped) != 1 || fe.stopped[0] != j.Hash {
-		t.Fatalf("arrêtés = %v", fe.stopped)
+	if len(fe.stopped) != 0 {
+		t.Fatalf("film ajouté mis en pause : arrêtés = %v", fe.stopped)
+	}
+	if jobs.Paused() || c.lastPaused.Load() {
+		t.Fatal("la pause générale est restée après un ajout")
+	}
+	if len(fe.started) != 0 {
+		t.Fatalf("les films déjà en pause ont été relancés : %v", fe.started)
 	}
 	got := job(t, j.Hash)
 	if !got.InEngine {

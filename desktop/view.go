@@ -188,7 +188,7 @@ func mainView(s core.APIStatus, m core.APIMissingReport) MainView {
 	if s.AllAction == "resume" {
 		v.AllLabel, v.AllHelp = "Tout reprendre", "Reprendre tous les téléchargements"
 	} else {
-		v.AllLabel, v.AllHelp = "Tout mettre en pause", "Mettre en pause tous les téléchargements (les listes ne lancent plus rien)"
+		v.AllLabel, v.AllHelp = "Tout mettre en pause", "Mettre en pause tous les téléchargements (ajouter un film ou une liste lève la pause)"
 	}
 
 	daemon := s.Engine == "transmission"

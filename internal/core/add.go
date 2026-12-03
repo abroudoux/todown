@@ -100,10 +100,14 @@ func (c *Core) AddTo(link, hash, outDir string) (APIJob, error) {
 // Start downloads the release t of movie into outDir ("" = the films
 // folder): it queues the film and, when this Core is the host, adds it to
 // the engine right away.
+//
+// Adding a film (or a list) is asking for it now: it ends the global pause.
+// The films paused before stay paused, the user resumes them if wanted.
 func (c *Core) Start(api *yts.Client, film *letterboxd.Film, movie *yts.Movie, t *yts.Torrent, outDir string) (APIJob, error) {
 	if outDir == "" {
 		outDir = c.filmsDir()
 	}
+	c.endGlobalPause()
 	imdb := movie.IMDbCode
 	if imdb == "" && film != nil {
 		imdb = film.IMDbID
@@ -156,6 +160,18 @@ func (c *Core) addTorrent(api *yts.Client, movie *yts.Movie, t *yts.Torrent, j *
 	}
 	c.wake()
 	return nil
+}
+
+// endGlobalPause lifts the global pause without resuming the films it
+// paused.
+func (c *Core) endGlobalPause() {
+	if !jobs.Paused() {
+		return
+	}
+	if err := jobs.SetPaused(false); err == nil {
+		c.lastPaused.Store(false)
+		c.logf("pause générale levée : nouveau téléchargement demandé")
+	}
 }
 
 // afterAdd caps the upload of a torrent just added and keeps it paused
