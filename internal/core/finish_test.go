@@ -261,3 +261,32 @@ func TestEpisodeName(t *testing.T) {
 		}
 	}
 }
+
+// A remux interrupted by a stopped host leaves only its partial file: the
+// episode is made again on resume and the partial file goes away.
+func TestEpisodeRemadeAfterInterruptedRemux(t *testing.T) {
+	isolate(t)
+	c, _, _ := newTest(t, newFakeEngine())
+	(&fakeSubtitles{}).install(t, c)
+	src := filepath.Join(t.TempDir(), "Serie")
+	makeEpisodes(t, src, "S01E01.mp4")
+	f := Film{Title: "Serie", Year: 2001, Source: src, OutDir: t.TempDir(), Videos: []string{"S01E01.mp4"}}
+	dir := filepath.Join(f.OutDir, "(2001) Serie")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "S01E01.mkv.part.mkv"), []byte("tronqué"), 0o644)
+	// Left by an earlier run whose names differ (videos chosen again).
+	os.WriteFile(filepath.Join(dir, "Ancien.mkv.part.mkv"), []byte("tronqué"), 0o644)
+
+	if _, err := c.Finish(context.Background(), f); err != nil {
+		t.Fatal(err)
+	}
+	if got := mkvsIn(t, dir); strings.Join(got, "|") != "S01E01.mkv" {
+		t.Fatalf(".mkv %q, attendu seulement S01E01.mkv", got)
+	}
+	if st, err := os.Stat(filepath.Join(dir, "S01E01.mkv")); err != nil || st.Size() < 1000 {
+		t.Fatalf("S01E01.mkv non refait: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.part.mkv")); len(left) > 0 {
+		t.Fatalf("fichiers partiels restés: %q", left)
+	}
+}

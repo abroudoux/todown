@@ -129,6 +129,14 @@ func (c *Core) finishEpisodes(ctx context.Context, f Film) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
+	// media.Remux writes "<out>.part.mkv" and renames it only once ffmpeg
+	// succeeded, so an existing .mkv is always complete. A host stopped
+	// mid-remux leaves the partial file behind: drop it.
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.part.mkv")); len(left) > 0 {
+		for _, p := range left {
+			os.Remove(p)
+		}
+	}
 	// A torrent of a single file is that file.
 	single := false
 	if st, err := os.Stat(f.Source); err == nil && !st.IsDir() {
