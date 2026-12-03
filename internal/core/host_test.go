@@ -137,7 +137,7 @@ func TestImportListStopsWithContext(t *testing.T) {
 		}
 		return reply(200, `<meta property="og:title" content="Husbands (1970)">`), nil
 	})}
-	_, err := c.ImportList(ctx, u, t.TempDir())
+	_, err := c.ImportList(ctx, u, t.TempDir(), nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("ImportList = %v, context.Canceled attendu", err)
 	}

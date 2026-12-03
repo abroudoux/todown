@@ -98,6 +98,16 @@ type APIListShort struct {
 	Parent string `json:"parent"` // default location: last one used for this list, else the films folder
 	Dir    string `json:"dir"`
 	Count  int    `json:"count"`
+	// Films are the list's films, in its order; Skipped ones were left out
+	// when it was last imported.
+	Films []APIListFilm `json:"films"`
+}
+
+// APIListFilm is a film of a list.
+type APIListFilm struct {
+	Slug    string `json:"slug"`
+	Name    string `json:"name"` // as shown on the list, e.g. "Faces (1968)"
+	Skipped bool   `json:"skipped,omitempty"`
 }
 
 // APIMissingReport: the running import, the last one, and the list films

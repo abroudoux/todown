@@ -33,6 +33,15 @@ export interface FilmPreview {
 }
 
 /**
+ * ListFilm is a film of the list sheet.
+ */
+export interface ListFilm {
+    "slug": string;
+    "name": string;
+    "selected": boolean;
+}
+
+/**
  * ListLocation is a place chosen for a list; Parent "" means cancelled.
  */
 export interface ListLocation {
@@ -55,6 +64,12 @@ export interface ListPreview {
      */
     "location": string;
     "hint": string;
+
+    /**
+     * Films are the list's films, to pick from: all of them but those left
+     * out of its last import are selected.
+     */
+    "films": ListFilm[] | null;
 }
 
 /**

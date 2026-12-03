@@ -39,6 +39,26 @@ func (c *Core) listParent(u, parent string) (string, error) {
 	return c.filmsDir(), nil
 }
 
+// listSkipped returns the films (slugs) to leave out of the list u: skip
+// when given (nil = not given), else those left out of its last import.
+func listSkipped(u string, skip []string) []string {
+	if skip != nil {
+		return skip
+	}
+	if s, err := lists.Load(); err == nil {
+		return s.Skipped[u]
+	}
+	return nil
+}
+
+func toSet(slugs []string) map[string]bool {
+	set := make(map[string]bool, len(slugs))
+	for _, s := range slugs {
+		set[s] = true
+	}
+	return set
+}
+
 // candidate is a list film found on YTS, ready to be downloaded.
 type candidate struct {
 	item  letterboxd.ListItem
@@ -126,9 +146,12 @@ func (c *Core) lookupFilm(api *yts.Client, it letterboxd.ListItem, dir string) f
 // the films folder). Films that cannot be downloaded are recorded as
 // missing; the report is saved for the app and notified.
 //
+// skip leaves films (slugs) out, and is remembered for the list: nil leaves
+// out the same films as its last import.
+//
 // ctx stops it between films (the host is stopping): the films already
 // started stay queued, and the previous missing films of the list are kept.
-func (c *Core) ImportList(ctx context.Context, link, parent string) (lists.Report, error) {
+func (c *Core) ImportList(ctx context.Context, link, parent string, skip []string) (lists.Report, error) {
 	u, err := letterboxd.NormalizeListURL(link)
 	if err != nil {
 		return lists.Report{}, err
@@ -146,6 +169,17 @@ func (c *Core) ImportList(ctx context.Context, link, parent string) (lists.Repor
 	if err == nil && len(lb.Items) == 0 {
 		err = errors.New("liste vide ou privée (seules les listes publiques sont lisibles)")
 	}
+	skip = listSkipped(u, skip)
+	skipped := toSet(skip)
+	var items []letterboxd.ListItem
+	for _, it := range lb.Items {
+		if !skipped[it.Slug] {
+			items = append(items, it)
+		}
+	}
+	if err == nil && len(items) == 0 {
+		return lists.Report{}, errors.New("aucun film de la liste n'est choisi")
+	}
 	r := lists.Report{List: lb.Name, Dir: listDir(parent, lb.Name), When: time.Now()}
 	if err != nil {
 		r.List, r.Error = u, err.Error()
@@ -158,12 +192,24 @@ func (c *Core) ImportList(ctx context.Context, link, parent string) (lists.Repor
 			s.Parents = map[string]string{}
 		}
 		s.Parents[u] = parent
+		if len(skip) == 0 {
+			delete(s.Skipped, u)
+		} else {
+			if s.Skipped == nil {
+				s.Skipped = map[string][]string{}
+			}
+			s.Skipped[u] = skip
+		}
 		return nil
 	})
 	if err := os.MkdirAll(r.Dir, 0o755); err != nil {
 		return r, err
 	}
-	c.logf("→ %s: %d films → %s", lb.Name, len(lb.Items), r.Dir)
+	if n := len(lb.Items) - len(items); n > 0 {
+		c.logf("→ %s: %d films (%d laissés de côté) → %s", lb.Name, len(items), n, r.Dir)
+	} else {
+		c.logf("→ %s: %d films → %s", lb.Name, len(items), r.Dir)
+	}
 
 	// 1. Look every film up first (in parallel), so the disk check sees the
 	// whole list.
@@ -174,7 +220,7 @@ func (c *Core) ImportList(ctx context.Context, link, parent string) (lists.Repor
 		missing = append(missing, lists.Missing{Slug: it.Slug, Name: name, List: lb.Name, URL: u, Reason: reason, When: time.Now()})
 		c.logf("  · %s: %s", name, reason)
 	}
-	looked := c.lookupAll(ctx, api, lb.Items, r.Dir)
+	looked := c.lookupAll(ctx, api, items, r.Dir)
 	if err := ctx.Err(); err != nil {
 		return r, interrupted(err)
 	}

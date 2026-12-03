@@ -3,7 +3,7 @@
 // (every label, badge and line comes from Go) and calls it; it never reads
 // the clipboard.
 import { Events } from "@wailsio/runtime";
-import { Todown, type MainView, type Preview, type Row } from "./bindings/github.com/abroudoux/todown/desktop";
+import { Todown, type ListFilm, type MainView, type Preview, type Row } from "./bindings/github.com/abroudoux/todown/desktop";
 import { LinkOpen, MenuAdd, MenuDeleteSelection } from "./bindings/events";
 import { Selection, isContextClick, toggleKey } from "./selection";
 import { guardDrops, textIntoField } from "./nodrop";
@@ -524,9 +524,63 @@ function showList() {
   setLocation(l.location);
   $("list-hint").textContent = l.hint;
   setText("list-error", "");
+  showListFilms(l.films ?? []);
   step("list");
   $("list-import").focus();
 }
+
+// --- The films of the list: untick those not to download ---
+
+function listBoxes() {
+  return [...$("list-films").querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+}
+
+function showListFilms(films: ListFilm[]) {
+  const rows = films.map((f) => {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = f.selected;
+    box.dataset.slug = f.slug;
+    const name = document.createElement("span");
+    name.textContent = f.name;
+    const row = document.createElement("label");
+    row.append(box, name);
+    return row;
+  });
+  $("list-films").replaceChildren(...rows);
+  $("list-films").scrollTop = 0;
+  paintListFilms();
+}
+
+// paintListFilms updates « Tous les films », the count and the button.
+function paintListFilms() {
+  const boxes = listBoxes();
+  const picked = boxes.filter((b) => b.checked).length;
+  for (const b of boxes) b.parentElement!.classList.toggle("off", !b.checked);
+  const all = $<HTMLInputElement>("list-all");
+  all.checked = picked === boxes.length;
+  all.indeterminate = picked > 0 && picked < boxes.length;
+  $("list-picked").textContent = `${picked} sur ${boxes.length}`;
+  const button = $<HTMLButtonElement>("list-import");
+  if (busy) return;
+  button.textContent =
+    picked === boxes.length ? "Tout télécharger" : picked === 1 ? "Télécharger 1 film" : `Télécharger ${picked} films`;
+  button.disabled = picked === 0;
+}
+
+// skippedFilms: the slugs of the films left unticked.
+function skippedFilms(): string[] {
+  return listBoxes()
+    .filter((b) => !b.checked)
+    .map((b) => b.dataset.slug!);
+}
+
+$("list-films").addEventListener("change", paintListFilms);
+$("list-all").addEventListener("change", () => {
+  const on = $<HTMLInputElement>("list-all").checked;
+  for (const b of listBoxes()) b.checked = on;
+  paintListFilms();
+});
 
 function setLocation(location: string) {
   $("list-location").textContent = "‎" + location + "‎";
@@ -553,13 +607,14 @@ async function importList() {
   setText("list-error", "");
   setBusy("list-import", true, view?.texts.starting ?? "…");
   try {
-    await Todown.ImportList(l.url, listParent);
+    await Todown.ImportList(l.url, listParent, skippedFilms());
     closeAdd();
     await refresh();
   } catch (err) {
     setText("list-error", "⚠ " + message(err));
   } finally {
     setBusy("list-import", false, "");
+    paintListFilms();
   }
 }
 
@@ -585,10 +640,12 @@ $("add-sheet").addEventListener("close", () => {
 });
 $("add").addEventListener("click", () => openAdd());
 // Return is the default button of the sheet (as on macOS), even when
-// another button (« Modifier… », « Annuler ») has the focus; Space presses
-// the focused button.
+// another button (« Modifier… », « Annuler ») or a film's box has the focus;
+// Space presses the focused button or ticks the box.
 $("add-sheet").addEventListener("keydown", (e) => {
-  if (e.key !== "Enter" || !(e.target instanceof HTMLButtonElement) || e.target.type === "submit") return;
+  const t = e.target;
+  const other = (t instanceof HTMLButtonElement && t.type !== "submit") || (t instanceof HTMLInputElement && t.type === "checkbox");
+  if (e.key !== "Enter" || !other) return;
   e.preventDefault();
   const form = [...$("add-sheet").querySelectorAll<HTMLFormElement>("form.step")].find((f) => !f.hidden);
   form?.requestSubmit();

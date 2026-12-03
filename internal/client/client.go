@@ -399,8 +399,9 @@ func (c *Client) Delete(ctx context.Context, hashes ...string) (core.DeleteResul
 }
 
 // ImportList starts downloading a list in the host and returns at once.
-func (c *Client) ImportList(ctx context.Context, link, parent string) error {
-	return c.do(ctx, "POST", "list-import", map[string]any{"link": link, "parent": parent}, nil)
+// skip leaves films (slugs) out; nil leaves out those left out last time.
+func (c *Client) ImportList(ctx context.Context, link, parent string, skip []string) error {
+	return c.do(ctx, "POST", "list-import", map[string]any{"link": link, "parent": parent, "skip": skip}, nil)
 }
 
 // ImportListWait downloads a list and returns its report once every film

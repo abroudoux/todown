@@ -54,10 +54,11 @@ export function Delete(hashes: string[] | null): $CancellablePromise<void> {
 /**
  * ImportList downloads every film of the list into <parent>/<list name>;
  * parent "" is the host's default (last place used for this list, else the
- * films folder). It returns once the import has started.
+ * films folder). skip leaves films (slugs) out, and is remembered for the
+ * list. It returns once the import has started.
  */
-export function ImportList(link: string, parent: string): $CancellablePromise<void> {
-    return $Call.ByID(103450194, link, parent);
+export function ImportList(link: string, parent: string, skip: string[] | null): $CancellablePromise<void> {
+    return $Call.ByID(103450194, link, parent, skip);
 }
 
 /**
@@ -110,7 +111,7 @@ export function ResumeAll(): $CancellablePromise<void> {
 
 /**
  * RetryList imports the list again, at its last place: the films already
- * there are skipped.
+ * there, and those left out last time, are skipped.
  */
 export function RetryList(url: string): $CancellablePromise<void> {
     return $Call.ByID(3835231247, url);

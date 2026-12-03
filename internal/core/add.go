@@ -40,8 +40,13 @@ func (c *Core) Resolve(link string) (APIResolved, error) {
 			return APIResolved{}, errors.New("liste vide ou privée (seules les listes publiques sont lisibles)")
 		}
 		parent, _ := c.listParent(u, "")
+		skipped := toSet(listSkipped(u, nil))
+		films := make([]APIListFilm, 0, len(lb.Items))
+		for _, it := range lb.Items {
+			films = append(films, APIListFilm{Slug: it.Slug, Name: it.Name, Skipped: skipped[it.Slug]})
+		}
 		return APIResolved{Kind: "list", List: &APIListShort{URL: u, Name: lb.Name, Folder: sanitize(lb.Name),
-			Parent: parent, Dir: listDir(parent, lb.Name), Count: len(lb.Items)}}, nil
+			Parent: parent, Dir: listDir(parent, lb.Name), Count: len(lb.Items), Films: films}}, nil
 	}
 	f, err := c.resolveFilm(link)
 	if err != nil {

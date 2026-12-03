@@ -127,7 +127,7 @@ type Server struct {
 	// Test seams.
 	install         func(ctx context.Context, progress func(tool string, done, total int64)) error
 	reinstall       func(ctx context.Context, progress func(tool string, done, total int64)) error
-	importList      func(ctx context.Context, link, parent string) (lists.Report, error)
+	importList      func(ctx context.Context, link, parent string, skip []string) (lists.Report, error)
 	busy            func() bool
 	shutdownTimeout time.Duration // requests still answered after that are cancelled
 	drainTimeout    time.Duration // then wait that long for them and the imports
@@ -372,9 +372,10 @@ type (
 		Hashes []string `json:"hashes"`
 	}
 	importReq struct {
-		Link   string `json:"link"`
-		Parent string `json:"parent,omitempty"`
-		Wait   bool   `json:"wait,omitempty"` // answer with the report once done
+		Link   string   `json:"link"`
+		Parent string   `json:"parent,omitempty"`
+		Skip   []string `json:"skip"`           // films (slugs) to leave out; null: as last time
+		Wait   bool     `json:"wait,omitempty"` // answer with the report once done
 	}
 	dirReq struct {
 		Dir string `json:"dir"`
@@ -452,7 +453,7 @@ func (s *Server) routes(mux *http.ServeMux, workCtx context.Context) {
 		s.imports.Add(1)
 		if in.Wait {
 			defer s.imports.Add(-1)
-			rep, err := s.importList(r.Context(), in.Link, in.Parent)
+			rep, err := s.importList(r.Context(), in.Link, in.Parent, in.Skip)
 			answer(w, rep, err)
 			return
 		}
@@ -460,7 +461,7 @@ func (s *Server) routes(mux *http.ServeMux, workCtx context.Context) {
 		go func() {
 			defer s.work.Done()
 			defer s.imports.Add(-1)
-			if _, err := s.importList(workCtx, in.Link, in.Parent); err != nil {
+			if _, err := s.importList(workCtx, in.Link, in.Parent, in.Skip); err != nil {
 				s.Logf("import de %s: %v", in.Link, err)
 			}
 		}()

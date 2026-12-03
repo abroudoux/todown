@@ -375,7 +375,7 @@ func TestServeWaitsForImportsBeforeReturning(t *testing.T) {
 	s.shutdownTimeout = 50 * time.Millisecond
 	var ended atomic.Int32
 	started := make(chan struct{}, 2)
-	s.importList = func(ctx context.Context, link, parent string) (lists.Report, error) {
+	s.importList = func(ctx context.Context, link, parent string, _ []string) (lists.Report, error) {
 		started <- struct{}{}
 		<-ctx.Done()
 		time.Sleep(200 * time.Millisecond) // finishes the film being added

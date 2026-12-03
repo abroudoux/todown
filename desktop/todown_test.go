@@ -83,10 +83,16 @@ func (f *fakeCore) Add(_ context.Context, link, hash string, _ client.AddOptions
 	return core.APIJob{Hash: hash, State: "pending"}, nil
 }
 
-func (f *fakeCore) ImportList(_ context.Context, link, parent string) error {
+func (f *fakeCore) ImportList(_ context.Context, link, parent string, skip []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.imported = append(f.imported, link+"|"+parent)
+	entry := link + "|" + parent
+	if skip == nil {
+		entry += "|as last time"
+	} else {
+		entry += "|" + strings.Join(skip, ",")
+	}
+	f.imported = append(f.imported, entry)
 	return nil
 }
 
@@ -185,13 +191,22 @@ func TestImportListPassesLocation(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeCore()
 	s, _ := newTodown(f)
-	if err := s.ImportList(ctx, "https://letterboxd.com/u/list/x/", "/Volumes/Externe/Films"); err != nil {
+	if err := s.ImportList(ctx, "https://letterboxd.com/u/list/x/", "/Volumes/Externe/Films", []string{"faces"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ImportList(ctx, "https://letterboxd.com/u/list/y/", ""); err != nil {
+	// The sheet with every film selected: nothing left out, not « as last time ».
+	if err := s.ImportList(ctx, "https://letterboxd.com/u/list/y/", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"https://letterboxd.com/u/list/x/|/Volumes/Externe/Films", "https://letterboxd.com/u/list/y/|"}
+	// A retry leaves out the films left out last time.
+	if err := s.RetryList(ctx, "https://letterboxd.com/u/list/z/"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"https://letterboxd.com/u/list/x/|/Volumes/Externe/Films|faces",
+		"https://letterboxd.com/u/list/y/||",
+		"https://letterboxd.com/u/list/z/||as last time",
+	}
 	if !reflect.DeepEqual(f.imported, want) {
 		t.Fatalf("importés = %v", f.imported)
 	}
@@ -255,6 +270,7 @@ func TestResolveList(t *testing.T) {
 	link := "https://letterboxd.com/marie/list/cassavetes/"
 	f.resolved[link] = core.APIResolved{Kind: "list", List: &core.APIListShort{
 		URL: link, Name: "Cassavetes", Folder: "Cassavetes", Parent: "/Users/marie/films", Count: 12,
+		Films: []core.APIListFilm{{Slug: "faces", Name: "Faces (1968)"}, {Slug: "husbands", Name: "Husbands (1970)", Skipped: true}},
 	}}
 	s, _ := newTodown(f)
 	p, err := s.Resolve(ctx, link)
@@ -264,6 +280,10 @@ func TestResolveList(t *testing.T) {
 	l := p.List
 	if p.Kind != "list" || l == nil || l.Count != "12 films" || l.Location != "~/films/Cassavetes" || l.Parent != "/Users/marie/films" {
 		t.Fatalf("liste: %+v", p.List)
+	}
+	want := []ListFilm{{Slug: "faces", Name: "Faces (1968)", Selected: true}, {Slug: "husbands", Name: "Husbands (1970)"}}
+	if !reflect.DeepEqual(l.Films, want) {
+		t.Fatalf("films: %+v", l.Films)
 	}
 }
 
@@ -378,7 +398,7 @@ func TestMissingGroupedByList(t *testing.T) {
 	if err := s.RemoveMissing(ctx, []string{"u1/a"}); err != nil || !reflect.DeepEqual(f.removedM, []string{"u1/a"}) {
 		t.Fatalf("retrait: %v %v", err, f.removedM)
 	}
-	if err := s.RetryList(ctx, "u2"); err != nil || !reflect.DeepEqual(f.imported, []string{"u2|"}) {
+	if err := s.RetryList(ctx, "u2"); err != nil || !reflect.DeepEqual(f.imported, []string{"u2||as last time"}) {
 		t.Fatalf("réessai: %v %v", err, f.imported)
 	}
 	if err := s.ClearMissing(ctx); err != nil {

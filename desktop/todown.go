@@ -23,7 +23,7 @@ type todownHost interface {
 	Missing(ctx context.Context) (core.APIMissingReport, error)
 	Resolve(ctx context.Context, link string) (core.APIResolved, error)
 	Add(ctx context.Context, link, hash string, o client.AddOptions) (core.APIJob, error)
-	ImportList(ctx context.Context, link, parent string) error
+	ImportList(ctx context.Context, link, parent string, skip []string) error
 	Pause(ctx context.Context, hash string, pause bool) error
 	PauseAll(ctx context.Context, pause bool) error
 	Delete(ctx context.Context, hashes ...string) (core.DeleteResult, error)
@@ -184,6 +184,16 @@ type ListPreview struct {
 	Parent   string `json:"parent"`
 	Location string `json:"location"` // <Parent>/<Folder>, ~ for the home folder
 	Hint     string `json:"hint"`
+	// Films are the list's films, to pick from: all of them but those left
+	// out of its last import are selected.
+	Films []ListFilm `json:"films"`
+}
+
+// ListFilm is a film of the list sheet.
+type ListFilm struct {
+	Slug     string `json:"slug"`
+	Name     string `json:"name"`
+	Selected bool   `json:"selected"`
 }
 
 // Preview is what a link points to.
@@ -252,7 +262,11 @@ func (s *Todown) Resolve(ctx context.Context, link string) (Preview, error) {
 			URL: l.URL, Name: l.Name, Folder: l.Folder, Parent: l.Parent,
 			Count:    filmsCount(l.Count),
 			Location: shortHome(filepath.Join(l.Parent, l.Folder), s.home),
-			Hint:     "Tous les films de la liste sont téléchargés d'un coup dans un dossier à son nom, avec les sous-titres FR et EN. Ceux que tu as déjà sont ignorés.",
+			Hint:     "Décoche les films que tu ne veux pas. Les autres sont téléchargés d'un coup dans un dossier au nom de la liste, avec les sous-titres FR et EN. Ceux que tu as déjà sont ignorés.",
+			Films:    make([]ListFilm, 0, len(l.Films)),
+		}
+		for _, f := range l.Films {
+			p.List.Films = append(p.List.Films, ListFilm{Slug: f.Slug, Name: f.Name, Selected: !f.Skipped})
 		}
 	}
 	return p, nil
@@ -285,13 +299,17 @@ func (s *Todown) Add(ctx context.Context, link, hash string) error {
 
 // ImportList downloads every film of the list into <parent>/<list name>;
 // parent "" is the host's default (last place used for this list, else the
-// films folder). It returns once the import has started.
-func (s *Todown) ImportList(ctx context.Context, link, parent string) error {
+// films folder). skip leaves films (slugs) out, and is remembered for the
+// list. It returns once the import has started.
+func (s *Todown) ImportList(ctx context.Context, link, parent string, skip []string) error {
+	if skip == nil {
+		skip = []string{} // nil would mean « as last time »
+	}
 	h, err := s.connect(ctx)
 	if err != nil {
 		return err
 	}
-	return h.ImportList(ctx, link, parent)
+	return h.ImportList(ctx, link, parent, skip)
 }
 
 // ListLocation is a place chosen for a list; Parent "" means cancelled.
@@ -387,9 +405,13 @@ func (s *Todown) ClearMissing(ctx context.Context) error {
 }
 
 // RetryList imports the list again, at its last place: the films already
-// there are skipped.
+// there, and those left out last time, are skipped.
 func (s *Todown) RetryList(ctx context.Context, url string) error {
-	return s.ImportList(ctx, url, "")
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	return h.ImportList(ctx, url, "", nil)
 }
 
 // download finds a row of the host's status, and the films folder.

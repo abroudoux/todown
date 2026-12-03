@@ -40,10 +40,13 @@ type Report struct {
 type Store struct {
 	// Parents: where each list (by link) was last imported; its films go to
 	// <parent>/<list name>.
-	Parents   map[string]string `json:"parents,omitempty"`
-	Importing string            `json:"importing,omitempty"` // list being imported
-	Last      *Report           `json:"last,omitempty"`
-	Missing   []Missing         `json:"missing"`
+	Parents map[string]string `json:"parents,omitempty"`
+	// Skipped: the films (slugs) left out of each list (by link) when it was
+	// last imported; importing it again leaves them out too.
+	Skipped   map[string][]string `json:"skipped,omitempty"`
+	Importing string              `json:"importing,omitempty"` // list being imported
+	Last      *Report             `json:"last,omitempty"`
+	Missing   []Missing           `json:"missing"`
 }
 
 func path() string { return filepath.Join(jobs.Dir(), "lists.json") }

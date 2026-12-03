@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -348,7 +349,7 @@ func TestImportListSkipsPresentFilms(t *testing.T) {
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "(1968) Faces - 2h10.mkv"), nil, 0o644)
 
-	r, err := c.ImportList(context.Background(), "https://letterboxd.com/u/list/cassavetes/", parent)
+	r, err := c.ImportList(context.Background(), "https://letterboxd.com/u/list/cassavetes/", parent, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,5 +462,76 @@ func TestCleanDropsFinishedAndSavedTorrents(t *testing.T) {
 	}
 	if _, err := os.Stat(saved); !os.IsNotExist(err) {
 		t.Fatal(".torrent d'un film en échec gardé après clean")
+	}
+}
+
+// Films unticked in the list sheet are left out, now and when the list is
+// imported again (retry), until an import picks them again.
+func TestImportListLeavesOutSkippedFilms(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	c, _, _ := newTest(t, fe)
+	parent := t.TempDir()
+	const u = "https://letterboxd.com/u/list/cassavetes/"
+	listPage := `<meta property="og:title" content="Cassavetes">
+<div data-target-link="/film/faces/" data-item-name="Faces (1968)"></div>
+<div data-target-link="/film/husbands/" data-item-name="Husbands (1970)"></div>`
+	var looked []string
+	c.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case r.URL.Path == "/u/list/cassavetes/":
+			return reply(200, listPage), nil
+		case r.URL.Path == "/film/faces/":
+			looked = append(looked, "faces")
+			return reply(200, filmPage), nil
+		case r.URL.Path == "/film/husbands/":
+			looked = append(looked, "husbands")
+			return reply(200, `<meta property="og:title" content="Husbands (1970)">`), nil
+		case strings.HasSuffix(r.URL.Path, "list_movies.json"):
+			if r.URL.Query().Get("query_term") == "Husbands" {
+				return reply(200, `{"status":"ok","data":{"movies":[{"title":"Husbands","year":1970,"torrents":[{"hash":"2222222222222222222222222222222222222222","quality":"1080p","size_bytes":1000}]}]}}`), nil
+			}
+			return reply(200, ytsAnswer("https://yts.example/x")), nil
+		}
+		return reply(404, ""), nil
+	})}
+
+	r, err := c.ImportList(context.Background(), u, parent, []string{"husbands"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Started != 1 || r.Present != 0 || r.Missing != 0 || !reflect.DeepEqual(looked, []string{"faces"}) {
+		t.Fatalf("rapport = %+v, films lus = %v", r, looked)
+	}
+
+	res, err := c.Resolve(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []APIListFilm{{Slug: "faces", Name: "Faces (1968)"}, {Slug: "husbands", Name: "Husbands (1970)", Skipped: true}}
+	if !reflect.DeepEqual(res.List.Films, want) {
+		t.Fatalf("films = %+v", res.List.Films)
+	}
+
+	// A retry (skip nil) leaves Husbands out again.
+	looked = nil
+	if _, err := c.ImportList(context.Background(), u, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(looked, []string{"faces"}) {
+		t.Fatalf("films lus = %v", looked)
+	}
+
+	// Nothing left to download.
+	if _, err := c.ImportList(context.Background(), u, "", []string{"faces", "husbands"}); err == nil {
+		t.Fatal("une liste sans film choisi est importée")
+	}
+
+	// Picking every film again forgets the films left out.
+	if _, err := c.ImportList(context.Background(), u, "", []string{}); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := lists.Load(); len(s.Skipped) != 0 {
+		t.Fatalf("laissés de côté = %v", s.Skipped)
 	}
 }

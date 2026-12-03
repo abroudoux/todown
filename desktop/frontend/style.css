@@ -461,6 +461,27 @@ input.wide { width: 100%; }
 .list-head p { margin: 0; }
 .row-field .label { font-weight: 500; }
 
+/* The films of a list, to untick those not to download. */
+.list-films-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 14px;
+  padding: 0 8px 4px;
+  font-size: 12px;
+}
+.list-films {
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid var(--separator);
+  border-radius: 6px;
+  padding: 2px 0;
+}
+.list-films label { display: flex; gap: 8px; align-items: center; padding: 3px 8px; }
+.list-films label:nth-child(even) { background: #f7f7f9; }
+.list-films label.off span { color: var(--muted); }
+.list-films-head input, .list-films input { margin: 0; }
+
 .versions {
   width: 100%;
   border-collapse: collapse;

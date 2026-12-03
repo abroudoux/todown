@@ -16,6 +16,7 @@ export type {
     Confirm,
     EngineOption,
     FilmPreview,
+    ListFilm,
     ListLocation,
     ListPreview,
     MainView,
