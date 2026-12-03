@@ -16,6 +16,8 @@ declare module "@wailsio/runtime" {
             "menu:add": void;
             "menu:delete-selection": void;
             "setup:progress": main$0.Progress;
+            "update:offer": main$0.UpdateOffer;
+            "update:progress": main$0.UpdateProgress;
         }
     }
 }

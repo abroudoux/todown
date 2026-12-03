@@ -18,6 +18,7 @@ import (
 	"github.com/abroudoux/todown/internal/client"
 	"github.com/abroudoux/todown/internal/deeplink"
 	"github.com/abroudoux/todown/internal/migrate"
+	"github.com/abroudoux/todown/internal/update"
 	"github.com/abroudoux/todown/internal/version"
 )
 
@@ -35,6 +36,8 @@ func init() {
 	application.RegisterEvent[application.Void](MenuAddEvent)
 	application.RegisterEvent[application.Void](MenuDeleteEvent)
 	application.RegisterEvent[application.Void](LinkEvent)
+	application.RegisterEvent[UpdateOffer](UpdateOfferEvent)
+	application.RegisterEvent[UpdateProgress](UpdateProgressEvent)
 }
 
 // QuitLabel is the tray's « Quitter ». Quitting closes the app only: the
@@ -69,6 +72,8 @@ func main() {
 	// instance or as an Apple event (macOS).
 	links := &linkInbox{}
 	if exe, err := os.Executable(); err == nil {
+		// What a previous update left behind (the old app, the old exe).
+		update.CleanOld(exe)
 		go func() {
 			if err := deeplink.Register(exe); err != nil {
 				log.Printf("liens todown:// non déclarés : %v", err)
@@ -76,6 +81,16 @@ func main() {
 		}()
 	}
 	var showMainWindow func()
+	updatesService := NewUpdates(
+		func(name string, data any) { app.Event.Emit(name, data) },
+		func(path string) error { return app.Browser.OpenFile(path) },
+		func() {
+			if showMainWindow != nil {
+				application.InvokeAsync(showMainWindow)
+			}
+		},
+		func() { app.Quit() },
+	)
 	host := &sharedHost{before: mig.wait}
 	pickDir := func(title, start string) (string, error) {
 		d := app.Dialog.OpenFile().
@@ -108,6 +123,7 @@ func main() {
 		Services: []application.Service{
 			application.NewService(setupService),
 			application.NewService(todownService),
+			application.NewService(updatesService),
 		},
 		Assets: application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
 		// One app at a time: launching it again (a todown link on Windows or
@@ -253,6 +269,7 @@ func main() {
 	// An engine chosen in the settings takes over as soon as the host is
 	// idle, even with the window hidden.
 	go todownService.watchEngine(ctx, PingEvery)
+	go updatesService.watch(ctx, UpdateFirstCheck, UpdateCheckEvery)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/abroudoux/todown/internal/setup"
 	"github.com/abroudoux/todown/internal/tools"
+	"github.com/abroudoux/todown/internal/version"
 )
 
 type fakeAutostart struct {
@@ -193,5 +194,23 @@ func TestSettingsPersonalAPIKey(t *testing.T) {
 	}
 	if v, _ := s.Settings(context.Background()); v.CanClearAPIKey {
 		t.Fatalf("après effacement: %+v", v)
+	}
+}
+
+func TestSettingsVersion(t *testing.T) {
+	old := version.Version
+	t.Cleanup(func() { version.Version = old })
+	s, _ := newSettings(configured())
+
+	version.Version = "0.1.0"
+	v, _ := s.Settings(context.Background())
+	if v.Version != "0.1.0" || v.VersionLabel != "Version 0.1.0" || !v.CanCheckUpdate || v.UpToDateText != "todown est à jour (0.1.0)" {
+		t.Fatalf("publiée : %+v", v)
+	}
+
+	version.Version = "0.1.0-dev.20261203"
+	v, _ = s.Settings(context.Background())
+	if v.VersionLabel != "Version de développement (se recompile depuis les sources)" || v.CanCheckUpdate {
+		t.Fatalf("développement : %q %v", v.VersionLabel, v.CanCheckUpdate)
 	}
 }

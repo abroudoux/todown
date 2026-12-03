@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/abroudoux/todown/internal/setup"
+	"github.com/abroudoux/todown/internal/version"
 )
 
 // The settings window (⌘,): the same Setup service as the onboarding, with
@@ -78,6 +79,13 @@ type SettingsView struct {
 	Autostart          bool   `json:"autostart"`
 	AutostartAvailable bool   `json:"autostart_available"`
 	AutostartNote      string `json:"autostart_note"`
+
+	// Version of todown: « Version 0.1.0 », or a development build (rebuilt
+	// from its sources, no update check).
+	Version        string `json:"version"`
+	VersionLabel   string `json:"version_label"`
+	CanCheckUpdate bool   `json:"can_check_update"` // « Rechercher une mise à jour »
+	UpToDateText   string `json:"up_to_date_text"`  // « todown est à jour (0.1.0) »
 }
 
 // Settings reads what the settings window shows.
@@ -127,6 +135,14 @@ func (s *Setup) settingsView(st setup.SetupState) SettingsView {
 	}
 	if v.Engine == "" {
 		v.Engine = "embedded"
+	}
+	v.Version = version.Version
+	if version.IsRelease(v.Version) {
+		v.VersionLabel = "Version " + v.Version
+		v.CanCheckUpdate = true
+		v.UpToDateText = "todown est à jour (" + v.Version + ")"
+	} else {
+		v.VersionLabel = "Version de développement (se recompile depuis les sources)"
 	}
 
 	configured := st.OpenSubtitles == setup.OpenSubtitlesConfigured
