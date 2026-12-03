@@ -30,6 +30,10 @@ type Config struct {
 
 	// OpenSubtitlesSkipped: the user chose « Passer » for the account.
 	OpenSubtitlesSkipped bool `json:"opensubtitles_skipped,omitempty"`
+
+	// UpdateSkipped: the release the user chose to ignore (« Ignorer cette
+	// version »); automatic checks stop offering it.
+	UpdateSkipped string `json:"update_skipped,omitempty"`
 }
 
 // EngineName is the download engine, "embedded" when unset.
