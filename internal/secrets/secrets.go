@@ -212,6 +212,37 @@ func SetTransmission(user, pass string) error {
 	return updateFile(func(d *fileData) { d.TrUser, d.TrPass = user, pass })
 }
 
+// Stored reports whether todown keeps any secret: an OpenSubtitles
+// account, a personal API key, a Transmission login or the secrets file.
+func Stored() bool {
+	if _, err := os.Stat(filePath()); err == nil {
+		return true
+	}
+	for _, k := range []string{userKey, apiKey, trUser} {
+		if v, err := kGet(service, k); err == nil && v != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ClearAll removes every secret of todown from the keyring, then the secrets
+// file. A missing entry is fine; it keeps going after a failure and returns
+// the first one.
+func ClearAll() error {
+	defer forgetHasKey()
+	var first error
+	for _, k := range []string{userKey, passKey, apiKey, trUser, trPass} {
+		if err := kDelete(service, k); err != nil && !errors.Is(err, keyring.ErrNotFound) && first == nil {
+			first = err
+		}
+	}
+	if err := removeFile(); err != nil && first == nil {
+		first = err
+	}
+	return first
+}
+
 type fileData struct {
 	User   string `json:"opensubtitles_user"`
 	Pass   string `json:"opensubtitles_pass"`

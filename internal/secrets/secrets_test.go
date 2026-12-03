@@ -289,3 +289,47 @@ func TestTransmissionLogin(t *testing.T) {
 		t.Fatalf("compte perdu: %q", u)
 	}
 }
+
+func TestClearAll(t *testing.T) {
+	isolate(t)
+	keyring.MockInit()
+	if Stored() {
+		t.Fatal("Stored sans aucun secret")
+	}
+	if err := SetOpenSubtitles("alice", "s3cret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetAPIKey("k"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetTransmission("tr", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(paths.ConfigDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFile(fileData{User: "bob", Pass: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if !Stored() {
+		t.Fatal("Stored faux avec des secrets")
+	}
+	if err := ClearAll(); err != nil {
+		t.Fatal(err)
+	}
+	if u, _, _ := OpenSubtitles(); u != "" {
+		t.Errorf("compte encore là : %q", u)
+	}
+	if APIKey() != "" || HasAPIKey() {
+		t.Error("clé API encore là")
+	}
+	if u, _ := Transmission(); u != "" {
+		t.Errorf("Transmission encore là : %q", u)
+	}
+	if _, err := os.Stat(filePath()); !os.IsNotExist(err) {
+		t.Errorf("fichier de secrets encore là : %v", err)
+	}
+	if Stored() {
+		t.Error("Stored après ClearAll")
+	}
+}
