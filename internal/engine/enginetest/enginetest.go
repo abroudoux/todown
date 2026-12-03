@@ -16,9 +16,29 @@ import (
 type Engine struct {
 	mu       sync.Mutex
 	torrents map[string]engine.Torrent
+	files    map[string][]engine.File
+	wanted   map[string][]int
 }
 
-func New() *Engine { return &Engine{torrents: map[string]engine.Torrent{}} }
+func New() *Engine {
+	return &Engine{torrents: map[string]engine.Torrent{}, files: map[string][]engine.File{}, wanted: map[string][]int{}}
+}
+
+// PutFiles sets the files Files returns for a torrent.
+func (e *Engine) PutFiles(hash string, files []engine.File) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.files[strings.ToLower(hash)] = files
+}
+
+// Wanted returns the last selection given to SetWanted (nil = every file)
+// and whether SetWanted was called.
+func (e *Engine) Wanted(hash string) ([]int, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w, ok := e.wanted[strings.ToLower(hash)]
+	return w, ok
+}
 
 // Put sets (or replaces) a torrent.
 func (e *Engine) Put(t engine.Torrent) {
@@ -88,3 +108,26 @@ func (e *Engine) Remove(hash string, deleteData bool) error {
 
 func (e *Engine) SetUploadLimit(hash string, kbps int) error { return nil }
 func (e *Engine) Close() error                               { return nil }
+
+func (e *Engine) Files(hash string) ([]engine.File, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	files, ok := e.files[strings.ToLower(hash)]
+	if !ok {
+		return nil, fmt.Errorf("enginetest: pas de fichiers pour %s", hash)
+	}
+	return append([]engine.File(nil), files...), nil
+}
+
+func (e *Engine) SetWanted(hash string, wanted []int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if _, ok := e.torrents[strings.ToLower(hash)]; !ok {
+		return fmt.Errorf("torrent introuvable : %s", hash)
+	}
+	if wanted != nil {
+		wanted = append([]int{}, wanted...)
+	}
+	e.wanted[strings.ToLower(hash)] = wanted
+	return nil
+}

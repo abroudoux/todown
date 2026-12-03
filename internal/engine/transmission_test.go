@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -207,5 +208,54 @@ func TestWrapTransmissionLeavesDaemonAlone(t *testing.T) {
 	dead := WrapTransmission(transmission.New(http.DefaultClient, "http://127.0.0.1:1/transmission/rpc"))
 	if _, err := dead.List(); !errors.Is(err, ErrUnreachable) {
 		t.Fatalf("want ErrUnreachable, got %v", err)
+	}
+}
+
+const filesReply = `{"result":"success","arguments":{"torrents":[{
+	"files":[{"name":"Pack/a.nfo","length":10,"bytesCompleted":10},{"name":"Pack/sub/b.mkv","length":200,"bytesCompleted":50},{"name":"Pack/c.txt","length":5,"bytesCompleted":0}],
+	"fileStats":[{"bytesCompleted":10,"wanted":true},{"bytesCompleted":50,"wanted":true},{"bytesCompleted":0,"wanted":true}]}]}}`
+
+func TestTransmissionEngineFiles(t *testing.T) {
+	e, _ := newEngine(t, map[string]string{"torrent-get": filesReply})
+	files, err := e.Files("abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []File{{0, "a.nfo", 10, 10}, {1, "sub/b.mkv", 200, 50}, {2, "c.txt", 5, 0}}
+	if len(files) != len(want) {
+		t.Fatalf("Files = %+v", files)
+	}
+	for i := range want {
+		if files[i] != want[i] {
+			t.Fatalf("Files = %+v", files)
+		}
+	}
+	// A single-file torrent keeps its name.
+	e, _ = newEngine(t, map[string]string{"torrent-get": `{"result":"success","arguments":{"torrents":[{
+		"files":[{"name":"film.mkv","length":7,"bytesCompleted":1}],"fileStats":[{"bytesCompleted":1,"wanted":true}]}]}}`})
+	if files, _ := e.Files("abc"); len(files) != 1 || files[0].Path != "film.mkv" {
+		t.Fatalf("Files = %+v", files)
+	}
+}
+
+func TestTransmissionEngineSetWanted(t *testing.T) {
+	e, calls := newEngine(t, map[string]string{"torrent-get": filesReply})
+	if err := e.SetWanted("abc", []int{1}); err != nil {
+		t.Fatal(err)
+	}
+	c := last(t, calls)
+	b, _ := json.Marshal(c.Arguments)
+	if c.Method != "torrent-set" || !bytes.Contains(b, []byte(`"files-wanted":[1]`)) || !bytes.Contains(b, []byte(`"files-unwanted":[0,2]`)) {
+		t.Fatalf("appel = %s %s", c.Method, b)
+	}
+	if err := e.SetWanted("abc", nil); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = json.Marshal(last(t, calls).Arguments)
+	if !bytes.Contains(b, []byte(`"files-wanted":[0,1,2]`)) || bytes.Contains(b, []byte("files-unwanted")) {
+		t.Fatalf("tout voulu : %s", b)
+	}
+	if err := e.SetWanted("abc", []int{5}); err == nil {
+		t.Fatal("index hors du torrent accepté")
 	}
 }

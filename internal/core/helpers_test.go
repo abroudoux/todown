@@ -93,6 +93,8 @@ type fakeEngine struct {
 	stopped     []string
 	started     []string
 	unreachable bool
+	files       map[string][]engine.File // returned by Files
+	wanted      map[string][]int         // last SetWanted per hash (nil = all)
 }
 
 func newFakeEngine() *fakeEngine {
@@ -207,6 +209,35 @@ func (f *fakeEngine) SetUploadLimit(hash string, kbps int) error {
 }
 
 func (f *fakeEngine) Close() error { return nil }
+
+func (f *fakeEngine) Files(hash string) ([]engine.File, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.err(); err != nil {
+		return nil, err
+	}
+	files, ok := f.files[hash]
+	if !ok {
+		return nil, fmt.Errorf("pas de fichiers pour %s", hash)
+	}
+	return append([]engine.File(nil), files...), nil
+}
+
+func (f *fakeEngine) SetWanted(hash string, wanted []int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.err(); err != nil {
+		return err
+	}
+	if f.wanted == nil {
+		f.wanted = map[string][]int{}
+	}
+	if wanted != nil {
+		wanted = append([]int{}, wanted...)
+	}
+	f.wanted[hash] = wanted
+	return nil
+}
 
 // roundTrip routes every HTTP request of a test to handler, whatever the host.
 type roundTrip func(*http.Request) (*http.Response, error)
