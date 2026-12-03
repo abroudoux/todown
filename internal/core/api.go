@@ -131,6 +131,10 @@ type Film struct {
 	IMDbID string
 	Source string // downloaded file or folder
 	OutDir string
+	// Videos are the videos of a torrent holding several (episodes), as
+	// paths inside Source: each becomes its own .mkv in a folder named after
+	// the film. Empty for a single film.
+	Videos []string
 }
 
 func (f Film) name() string { return filmLabel(f.Title, f.Year) }

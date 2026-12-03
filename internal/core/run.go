@@ -186,7 +186,7 @@ func (c *Core) process(ctx context.Context, j jobs.Job, t engine.Torrent) bool {
 		return true
 	}
 	c.logf("%s: téléchargement terminé, post-traitement", j.Name())
-	out, err := c.finish(ctx, Film{Title: j.Title, Year: j.Year, IMDbID: j.IMDbID, Source: t.Path, OutDir: j.OutDir})
+	out, err := c.finish(ctx, Film{Title: j.Title, Year: j.Year, IMDbID: j.IMDbID, Source: t.Path, OutDir: j.OutDir, Videos: j.Videos})
 	if ctx.Err() != nil {
 		jobs.Set(j.Hash, jobs.Pending, "") // resumed by the next host
 		c.logf("suivi interrompu")

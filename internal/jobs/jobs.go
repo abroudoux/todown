@@ -41,6 +41,9 @@ type Job struct {
 	Added   time.Time `json:"added"`
 	Updated time.Time `json:"updated"`
 	RetryAt time.Time `json:"retry_at,omitempty"` // post-processing waits until then (subtitle quota)
+	// Videos: paths inside the torrent of the videos to convert, one .mkv
+	// each (episodes); empty for a single film.
+	Videos []string `json:"videos,omitempty"`
 
 	// What the host needs to (re)add the torrent to its engine: a magnet
 	// link or the path of a saved .torrent file, and the folder of the raw

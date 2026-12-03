@@ -66,7 +66,13 @@ func filmName(title string, year int, length time.Duration) string {
 // and returns its path. Missing subtitles are reported as warnings, not
 // errors: the MKV is still made. A *opensubtitles.QuotaError stops it
 // before the remux: the film is made once the quota resets.
+//
+// With f.Videos it makes one .mkv per video instead (see finishEpisodes) and
+// returns their folder.
 func (c *Core) Finish(ctx context.Context, f Film) (string, error) {
+	if len(f.Videos) > 0 {
+		return c.finishEpisodes(ctx, f)
+	}
 	video, err := media.FindVideo(f.Source)
 	if err != nil {
 		return "", err
@@ -113,6 +119,116 @@ func (c *Core) Finish(ctx context.Context, f Film) (string, error) {
 	return out, nil
 }
 
+// finishEpisodes makes OutDir/(Year) Title/<episode>.mkv for each of
+// f.Videos, with subtitles found by file hash only: the title and IMDb id
+// are the whole torrent's, not the episode's. A video whose .mkv already
+// exists is skipped, so a film stopped by the subtitle quota resumes where
+// it stopped. It returns the folder.
+func (c *Core) finishEpisodes(ctx context.Context, f Film) (string, error) {
+	dir := filepath.Join(f.OutDir, filmName(f.Title, f.Year, 0))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	// A torrent of a single file is that file.
+	single := false
+	if st, err := os.Stat(f.Source); err == nil && !st.IsDir() {
+		single = true
+	}
+	names := episodeNames(f.Videos)
+	c.logf("→ post-traitement de %s : %d vidéos", f.name(), len(f.Videos))
+	for i, v := range f.Videos {
+		if ctx.Err() != nil {
+			return "", errors.New("annulé")
+		}
+		video := filepath.Join(f.Source, v)
+		if single {
+			video = f.Source
+		}
+		out := filepath.Join(dir, names[i]+".mkv")
+		if _, err := os.Stat(out); err == nil {
+			continue // made before a quota wait
+		}
+		if sameFile(video, out) {
+			return "", fmt.Errorf("la vidéo source est déjà %s", out)
+		}
+		if _, err := os.Stat(video); err != nil {
+			return "", fmt.Errorf("vidéo introuvable : %s", v)
+		}
+		c.logf("  %s", v)
+
+		tmp, err := os.MkdirTemp("", "todown-subs-*")
+		if err != nil {
+			return "", err
+		}
+		tracks, err := c.subtitles(ctx, Film{}, video, filepath.Join(tmp, "subs"))
+		if ctx.Err() != nil {
+			os.RemoveAll(tmp)
+			return "", errors.New("annulé")
+		}
+		if err != nil {
+			os.RemoveAll(tmp)
+			return "", err // quota: the .mkv made so far stay, the rest waits
+		}
+		c.progress("création de " + names[i] + ".mkv (sans réencodage)")
+		err = media.Remux(video, tracks, out)
+		os.RemoveAll(tmp)
+		if err != nil {
+			return "", err
+		}
+		if len(tracks) == 0 {
+			c.warn("%s : aucun sous-titre intégré", names[i])
+		}
+	}
+	c.logf("✓ %s", dir)
+	return dir, nil
+}
+
+// episodeNames names the .mkv of each video, "(2)", "(3)"… added when two
+// videos would get the same name. The result only depends on videos, so a
+// resumed film finds the names it used before.
+func episodeNames(videos []string) []string {
+	names := make([]string, len(videos))
+	used := map[string]bool{}
+	for i, v := range videos {
+		base := sanitize(episodeName(filepath.Base(v)))
+		name := base
+		for n := 2; used[strings.ToLower(name)]; n++ {
+			name = fmt.Sprintf("%s (%d)", base, n)
+		}
+		used[strings.ToLower(name)] = true
+		names[i] = name
+	}
+	return names
+}
+
+var (
+	bracketTagRe = regexp.MustCompile(`\s*\[[^\]]*\]`)
+	parenTagRe   = regexp.MustCompile(`(?i)\s*\((?:480p|576p|720p|1080p|2160p|4k|bluray|webrip|web-dl|hdtv|x264|x265|hevc|yts[^)]*)\)`)
+	releaseTagRe = regexp.MustCompile(`(?i)^(?:480p|576p|720p|1080p|2160p|4k|bluray|brrip|bdrip|webrip|web-dl|web|hdtv|dvdrip|x264|x265|h264|h265|hevc|10bit|aac|yts|yify)(?:[-.].*)?$`)
+)
+
+// episodeName is a video's file name without its extension and release
+// tags: "E01.Del.1.1080p.BluRay.x264.mp4" → "E01 Del 1", "Ep 1 [720p].mp4"
+// → "Ep 1".
+func episodeName(file string) string {
+	base := strings.TrimSuffix(file, filepath.Ext(file))
+	name := bracketTagRe.ReplaceAllString(base, "")
+	name = parenTagRe.ReplaceAllString(name, "")
+	name = strings.NewReplacer(".", " ", "_", " ").Replace(name)
+	words := strings.Fields(name)
+	for i, w := range words {
+		if releaseTagRe.MatchString(w) {
+			words = words[:i]
+			break
+		}
+	}
+	name = strings.TrimRight(strings.Join(words, " "), " -")
+	if name == "" {
+		return base
+	}
+	return name
+}
+
 // subtitles downloads and syncs every language; it returns the tracks to
 // embed. A *opensubtitles.QuotaError stops it: the film waits for the quota
 // to reset rather than being made without subtitles.
@@ -125,6 +241,10 @@ func (c *Core) subtitles(ctx context.Context, f Film, video, base string) ([]med
 	hash, err := opensubtitles.Hash(video)
 	if err != nil {
 		hash = ""
+	}
+	if hash == "" && f.IMDbID == "" && f.Title == "" {
+		c.warn("sous-titres ignorés: empreinte du fichier indisponible")
+		return nil, nil
 	}
 
 	var tracks []media.Track
@@ -158,6 +278,16 @@ func (c *Core) subtitle(ctx context.Context, osc *opensubtitles.Client, f Film, 
 	})
 	if err != nil {
 		return "", err
+	}
+	if f.IMDbID == "" && f.Title == "" {
+		// By hash only: nothing but subtitles made for this exact file.
+		exact := subs[:0]
+		for _, s := range subs {
+			if s.HashMatch {
+				exact = append(exact, s)
+			}
+		}
+		subs = exact
 	}
 	if len(subs) == 0 {
 		return "", errors.New("aucun résultat sur OpenSubtitles")
