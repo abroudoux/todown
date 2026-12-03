@@ -20,8 +20,9 @@ type File struct {
 	// Transmission and anacrolix use. Padding files keep their slot, so
 	// indexes of kept files can have gaps.
 	Index int
-	// Path is slash-separated and starts with the torrent name, like the
-	// names Transmission reports. For a single-file torrent it is the name.
+	// Path is slash-separated and relative to the torrent root (no torrent
+	// name prefix), like engine.File.Path. For a single-file torrent it is
+	// the torrent name.
 	Path string
 	Size int64
 }
@@ -84,7 +85,7 @@ func Parse(data []byte) (Info, error) {
 		}
 		out.Files = append(out.Files, File{
 			Index: i,
-			Path:  strings.Join(append([]string{name}, parts...), "/"),
+			Path:  strings.Join(parts, "/"),
 			Size:  fi.Length,
 		})
 	}
@@ -112,7 +113,7 @@ func Videos(i Info) []File {
 		if !videoExts[strings.ToLower(path.Ext(f.Path))] {
 			continue
 		}
-		if strings.Contains(strings.ToLower(path.Base(f.Path)), "sample") {
+		if strings.Contains(strings.ToLower(path.Base(f.Path)), "sample") || inSampleDir(f.Path) {
 			continue
 		}
 		vids = append(vids, f)
@@ -128,6 +129,17 @@ func Videos(i Info) []File {
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Path < out[b].Path })
 	return out
+}
+
+// inSampleDir reports a directory component named "sample" (any case).
+func inSampleDir(p string) bool {
+	parts := strings.Split(p, "/")
+	for _, d := range parts[:len(parts)-1] {
+		if strings.EqualFold(d, "sample") {
+			return true
+		}
+	}
+	return false
 }
 
 // MetaFiles returns the small .nfo/.xml/.txt files (under 1 MB), sorted by Path.

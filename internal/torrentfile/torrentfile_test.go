@@ -83,7 +83,7 @@ func TestParseFanny(t *testing.T) {
 		t.Fatalf("padding not excluded: %v", paths(i.Files))
 	}
 	v := Videos(i)
-	want := []string{n + "/a.mp4", n + "/b.mp4", n + "/c.mp4", n + "/d.mp4"}
+	want := []string{"a.mp4", "b.mp4", "c.mp4", "d.mp4"}
 	if !reflect.DeepEqual(paths(v), want) {
 		t.Fatalf("videos = %v", paths(v))
 	}
@@ -92,7 +92,7 @@ func TestParseFanny(t *testing.T) {
 		t.Fatalf("indexes = %+v", v)
 	}
 	m := MetaFiles(i)
-	if !reflect.DeepEqual(paths(m), []string{n + "/" + n + "_meta.xml"}) {
+	if !reflect.DeepEqual(paths(m), []string{n + "_meta.xml"}) {
 		t.Fatalf("meta = %v", paths(m))
 	}
 	if got := ArchiveOrgID(i); got != n {
@@ -122,6 +122,7 @@ func TestVideosDropsSamplesAndSmall(t *testing.T) {
 		{[]string{"Sample.MKV"}, 900 * mb, ""},
 		{[]string{"extra.mp4"}, 99 * mb, ""},
 		{[]string{"bonus.mp4"}, 100 * mb, ""},
+		{[]string{"Sample", "movie.mkv"}, 1000 * mb, ""},
 		{[]string{"cover.jpg"}, 1000 * mb, ""},
 		{[]string{"big.nfo"}, mb, ""},
 		{[]string{"small.TXT"}, mb - 1, ""},
@@ -129,10 +130,10 @@ func TestVideosDropsSamplesAndSmall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := paths(Videos(i)); !reflect.DeepEqual(got, []string{"Film/Film.mkv", "Film/bonus.mp4"}) {
+	if got := paths(Videos(i)); !reflect.DeepEqual(got, []string{"Film.mkv", "bonus.mp4"}) {
 		t.Fatalf("videos = %v", got)
 	}
-	if got := paths(MetaFiles(i)); !reflect.DeepEqual(got, []string{"Film/small.TXT"}) {
+	if got := paths(MetaFiles(i)); !reflect.DeepEqual(got, []string{"small.TXT"}) {
 		t.Fatalf("meta = %v", got)
 	}
 }
