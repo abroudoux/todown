@@ -68,7 +68,8 @@ func fileExists(p string) bool {
 }
 
 // TakeLink returns the Letterboxd link of the todown:// link that opened
-// the app (betterboxd « Download with todown »), once; "" when none.
+// the app (betterboxd « Download with todown »), or the absolute path of the
+// .torrent file opened with it (ends in .torrent), once; "" when none.
 func (s *Todown) TakeLink() string {
 	if s.links == nil {
 		return ""

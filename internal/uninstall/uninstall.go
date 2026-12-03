@@ -57,7 +57,7 @@ func Plan(exe string) []Item {
 		items = append(items, Item{"Identifiants OpenSubtitles et Transmission", ""})
 	}
 	if where := linksRegistered(); where != "" {
-		items = append(items, Item{"Liens todown://", where})
+		items = append(items, Item{"Liens todown:// et « Ouvrir avec todown » des .torrent", where})
 	}
 	if plists := agentPlists(); len(plists) > 0 {
 		items = append(items, Item{"Agent de relance", plists[0]})
@@ -78,7 +78,7 @@ func Run(exe string) []error {
 		}
 	}
 	add("agent de relance", RemoveAgents())
-	add("liens todown://", unregisterLinks())
+	add("liens todown:// et .torrent", unregisterLinks())
 	add("identifiants", secrets.ClearAll())
 	for _, dir := range dirs() {
 		add(dir, removeDir(dir, films))

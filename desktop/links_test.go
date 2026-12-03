@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestLinkInbox(t *testing.T) {
 	notified := 0
@@ -19,5 +23,23 @@ func TestLinkInbox(t *testing.T) {
 	}
 	if b.take() != "" {
 		t.Fatal("le lien doit être pris une seule fois")
+	}
+}
+
+func TestInboxTakesTorrentPath(t *testing.T) {
+	torrent := filepath.Join(t.TempDir(), "Film.torrent")
+	if err := os.WriteFile(torrent, []byte("d4:infoe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notified := 0
+	b := &linkInbox{notify: func() { notified++ }}
+	b.put(filepath.Join(filepath.Dir(torrent), "Absent.torrent")) // missing: ignored
+	b.put(torrent)
+	b.put(torrent) // macOS event and argument for one opening
+	if notified != 1 {
+		t.Fatalf("%d notifications, attendu 1", notified)
+	}
+	if got := b.take(); got != torrent {
+		t.Fatalf("take = %q, attendu %q", got, torrent)
 	}
 }
