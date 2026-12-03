@@ -4,7 +4,7 @@
 // the clipboard.
 import { Events } from "@wailsio/runtime";
 import { Todown, type MainView, type Preview, type Row } from "./bindings/github.com/abroudoux/todown/desktop";
-import { MenuAdd, MenuDeleteSelection } from "./bindings/events";
+import { LinkOpen, MenuAdd, MenuDeleteSelection } from "./bindings/events";
 import { Selection, isContextClick, toggleKey } from "./selection";
 import { guardDrops, textIntoField } from "./nodrop";
 
@@ -736,6 +736,16 @@ document.addEventListener("keydown", (e) => {
 Events.On(MenuAdd, () => {
   if (started && !anyDialogOpen()) openAdd();
 });
+// A todown:// link (betterboxd « Download with todown ») opens the add sheet
+// on its film or list. It waits in the app until the main window is there
+// (onboarding first).
+async function openPendingLink() {
+  // Another dialog open: the link stays in the app until the next one.
+  if (!started || (anyDialogOpen() && !$<HTMLDialogElement>("add-sheet").open)) return;
+  const link = await Todown.TakeLink();
+  if (link !== "") openAdd(link);
+}
+Events.On(LinkOpen, () => void openPendingLink());
 Events.On(MenuDeleteSelection, () => {
   if (started) requestDelete();
 });
@@ -751,4 +761,5 @@ export function enterMain() {
   $<HTMLButtonElement>("link-search").disabled = true;
   $("downloads").focus();
   refresh().then(schedule);
+  void openPendingLink();
 }

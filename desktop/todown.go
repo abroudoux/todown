@@ -48,6 +48,8 @@ type Todown struct {
 	home   string
 	// showSettings opens the settings window.
 	showSettings func()
+	// links holds the link of a todown:// link until the window takes it.
+	links *linkInbox
 	// migration: its warnings go to the window.
 	migration *migration
 	// switching: an engine switch (host restart) is under way.
@@ -63,6 +65,15 @@ func NewTodown(connect func(ctx context.Context) (todownHost, error), pickDir fu
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
+}
+
+// TakeLink returns the Letterboxd link of the todown:// link that opened
+// the app (betterboxd « Download with todown »), once; "" when none.
+func (s *Todown) TakeLink() string {
+	if s.links == nil {
+		return ""
+	}
+	return s.links.take()
 }
 
 // Status is the main window: downloads, global button, status bar and the

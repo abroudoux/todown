@@ -9,6 +9,11 @@ import type {} from "../github.com/wailsapp/wails/v3/internal/eventdata.js";
 import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 
 /**
+ * Name of the custom event "link:open".
+ */
+export const LinkOpen = "link:open";
+
+/**
  * Name of the custom event "menu:add".
  */
 export const MenuAdd = "menu:add";

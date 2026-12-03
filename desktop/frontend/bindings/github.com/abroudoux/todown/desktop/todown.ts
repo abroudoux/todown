@@ -139,3 +139,11 @@ export function ShowSettings(): $CancellablePromise<void> {
 export function Status(): $CancellablePromise<$models.MainView> {
     return $Call.ByID(1220058097);
 }
+
+/**
+ * TakeLink returns the Letterboxd link of the todown:// link that opened
+ * the app (betterboxd « Download with todown »), once; "" when none.
+ */
+export function TakeLink(): $CancellablePromise<string> {
+    return $Call.ByID(2816205300);
+}

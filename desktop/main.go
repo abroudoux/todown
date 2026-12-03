@@ -16,6 +16,7 @@ import (
 
 	"github.com/abroudoux/todown/internal/cli"
 	"github.com/abroudoux/todown/internal/client"
+	"github.com/abroudoux/todown/internal/deeplink"
 	"github.com/abroudoux/todown/internal/migrate"
 	"github.com/abroudoux/todown/internal/version"
 )
@@ -33,6 +34,7 @@ func init() {
 	application.RegisterEvent[Progress](ProgressEvent)
 	application.RegisterEvent[application.Void](MenuAddEvent)
 	application.RegisterEvent[application.Void](MenuDeleteEvent)
+	application.RegisterEvent[application.Void](LinkEvent)
 }
 
 // QuitLabel is the tray's « Quitter ». Quitting closes the app only: the
@@ -42,8 +44,10 @@ const QuitLabel = "Quitter (les téléchargements en cours continuent)"
 
 func main() {
 	// One binary: with arguments it is the todown command line (the host
-	// runs as « todown __serve »), without it is the app.
-	if args := cliArgs(os.Args[1:]); len(args) > 0 {
+	// runs as « todown __serve »), without it is the app. A todown link
+	// (Windows, Linux: the OS passes it as argument) opens the app on it.
+	startLink := deeplink.Find(os.Args[1:])
+	if args := cliArgs(os.Args[1:]); startLink == "" && len(args) > 0 {
 		os.Exit(cli.Run(args))
 	}
 	// Built from its sources and they changed: rebuild, open the new one.
@@ -60,6 +64,18 @@ func main() {
 	mig.start()
 
 	var app *application.App
+	// todown links: declared to the OS (Windows, Linux) at each launch, so
+	// they follow the app if it moves; received at launch, from a second
+	// instance or as an Apple event (macOS).
+	links := &linkInbox{}
+	if exe, err := os.Executable(); err == nil {
+		go func() {
+			if err := deeplink.Register(exe); err != nil {
+				log.Printf("liens todown:// non déclarés : %v", err)
+			}
+		}()
+	}
+	var showMainWindow func()
 	host := &sharedHost{before: mig.wait}
 	pickDir := func(title, start string) (string, error) {
 		d := app.Dialog.OpenFile().
@@ -94,6 +110,19 @@ func main() {
 			application.NewService(todownService),
 		},
 		Assets: application.AssetOptions{Handler: application.AssetFileServerFS(assets)},
+		// One app at a time: launching it again (a todown link on Windows or
+		// Linux, the CLI without arguments) brings the window of the running
+		// one, with the link.
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: "com.todown.app",
+			OnSecondInstanceLaunch: func(d application.SecondInstanceData) {
+				if l := deeplink.Find(d.Args); l != "" {
+					links.put(l)
+				} else if showMainWindow != nil {
+					application.InvokeAsync(showMainWindow)
+				}
+			},
+		},
 		Mac: application.MacOptions{
 			// Closing the window keeps todown in the menu bar.
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
@@ -120,6 +149,17 @@ func main() {
 	})
 	hideOnClose(win)
 	showMain := func() { win.Show().Focus() }
+	showMainWindow = showMain
+	links.notify = func() {
+		application.InvokeAsync(func() { showMain(); app.Event.Emit(LinkEvent) })
+	}
+	todownService.links = links
+	app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(e *application.ApplicationEvent) {
+		links.put(e.Context().URL())
+	})
+	if startLink != "" {
+		links.put(startLink)
+	}
 
 	var settings *application.WebviewWindow
 	showSettings := func() {
