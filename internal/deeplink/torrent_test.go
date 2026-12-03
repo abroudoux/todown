@@ -58,11 +58,19 @@ func TestWindowsEntriesDeclareTorrent(t *testing.T) {
 }
 
 func TestDesktopEntryDeclaresTorrent(t *testing.T) {
-	d := desktopEntry("/opt/todown/todown")
-	if !strings.Contains(d, "MimeType=x-scheme-handler/todown;application/x-bittorrent;\n") {
-		t.Fatalf("type .torrent absent de\n%s", d)
+	d := torrentDesktopEntry("/opt/todown/todown")
+	for _, want := range []string{
+		"Type=Application\n", "Name=todown\n", "Comment=", `Exec="/opt/todown/todown" %f` + "\n",
+		"MimeType=application/x-bittorrent;\n", "Categories=Network;FileTransfer;\n", "Terminal=false\n",
+	} {
+		if !strings.Contains(d, want) {
+			t.Errorf("%q absent de\n%s", want, d)
+		}
 	}
-	if !strings.Contains(d, ` %u`) {
-		t.Fatalf("%%u absent de\n%s", d)
+	if strings.Contains(d, "NoDisplay") {
+		t.Fatalf("l'entrée .torrent doit être visible dans « Ouvrir avec »\n%s", d)
+	}
+	if u := desktopEntry("/opt/todown/todown"); strings.Contains(u, "bittorrent") {
+		t.Fatalf("l'entrée des liens ne déclare pas les .torrent\n%s", u)
 	}
 }

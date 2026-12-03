@@ -31,16 +31,31 @@ const (
 	torrentClassKey    = `Software\Classes\` + TorrentProgID
 )
 
-// desktopFile is the name of the desktop entry declaring the scheme on Linux
-// (and .torrent files, for « Ouvrir avec » only: not made their default).
+// desktopFile is the name of the desktop entry declaring the scheme on Linux.
 const desktopFile = "todown-url.desktop"
+
+// torrentDesktopFile is the name of the visible desktop entry listing todown
+// in « Ouvrir avec » for .torrent files on Linux (not made their default): a
+// NoDisplay entry is left out of that list.
+const torrentDesktopFile = "todown.desktop"
+
+func torrentDesktopEntry(exe string) string {
+	return "[Desktop Entry]\n" +
+		"Type=Application\n" +
+		"Name=todown\n" +
+		"Comment=Télécharge un film à partir d'un fichier .torrent, avec sous-titres\n" +
+		"Exec=" + quoteExec(exe) + " %f\n" +
+		"MimeType=application/x-bittorrent;\n" +
+		"Categories=Network;FileTransfer;\n" +
+		"Terminal=false\n"
+}
 
 func desktopEntry(exe string) string {
 	return "[Desktop Entry]\n" +
 		"Type=Application\n" +
 		"Name=todown\n" +
 		"Exec=" + quoteExec(exe) + " %u\n" +
-		"MimeType=x-scheme-handler/" + Scheme + ";application/x-bittorrent;\n" +
+		"MimeType=x-scheme-handler/" + Scheme + ";\n" +
 		"NoDisplay=true\n" +
 		"Terminal=false\n"
 }
