@@ -58,13 +58,24 @@ func writeTorrent(t *testing.T, name, announce, comment string, files []tfile) (
 // 404, so no test ever reaches the network.
 type web struct {
 	mu    sync.Mutex
-	pages map[string]string // "host/path" → body
+	pages map[string]string        // "host/path" → body
+	gates map[string]chan struct{} // "host/path" → answered once closed
 	hits  []string
 }
 
 func newWeb(t *testing.T, c *Core) *web {
-	w := &web{pages: map[string]string{}}
+	w := &web{pages: map[string]string{}, gates: map[string]chan struct{}{}}
 	c.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		w.mu.Lock()
+		gate := w.gates[r.URL.Host+r.URL.Path]
+		w.mu.Unlock()
+		if gate != nil {
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		}
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		k := r.URL.Host + r.URL.Path
@@ -81,7 +92,70 @@ func newWeb(t *testing.T, c *Core) *web {
 	identify.ArchiveURL = "https://archive.test/metadata/"
 	identify.YTSBaseURL = "https://yts.test/api/v2/"
 	t.Cleanup(func() { identify.ArchiveURL, identify.YTSBaseURL = oldArchive, oldYTS })
+	// First: stop the analyses still running before the URLs change back.
+	t.Cleanup(func() {
+		c.tmu.Lock()
+		for _, s := range c.sessions {
+			s.cancel()
+		}
+		c.tmu.Unlock()
+		c.analyses.Wait()
+	})
 	return w
+}
+
+// hold makes the requests to key wait until the returned func is called.
+func (w *web) hold(key string) (release func()) {
+	ch := make(chan struct{})
+	w.mu.Lock()
+	w.gates[key] = ch
+	w.mu.Unlock()
+	var once sync.Once
+	return func() { once.Do(func() { close(ch) }) }
+}
+
+func (w *web) hitList() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]string(nil), w.hits...)
+}
+
+// waitFilm waits for the analysis of h to find its film.
+func waitFilm(t *testing.T, c *Core, h string) APITorrentPreview {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		prev, err := c.TorrentPreview(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if prev.Film != nil {
+			return prev
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("film jamais trouvé")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// waitSearch waits for the analysis of h to end and returns its preview.
+func waitSearch(t *testing.T, c *Core, h string) APITorrentPreview {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		prev, err := c.TorrentPreview(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !prev.Searching {
+			return prev
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("l'analyse ne finit jamais")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func (w *web) set(key, body string) {
@@ -157,18 +231,18 @@ func TestOpenTorrentWithoutMetaFilesWantsNothing(t *testing.T) {
 	c, _, _ := newTest(t, eng)
 	w := newWeb(t, c)
 	p, h := writeTorrent(t, "Some Film", "http://tracker.test/announce", "", []tfile{{[]string{"some.film.mkv"}, 700 * mb}})
-	prev, err := c.OpenTorrent(context.Background(), p)
-	if err != nil {
+	if _, err := c.OpenTorrent(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
 	if w := eng.wanted[h]; w == nil || len(w) != 0 {
 		t.Fatalf("fichiers voulus = %#v, want none", w)
 	}
-	if prev.Searching || prev.Film != nil || prev.Note != "Film non reconnu : colle son lien Letterboxd" {
+	prev := waitSearch(t, c, h)
+	if prev.Film != nil || prev.Note != "Film non reconnu : colle son lien Letterboxd" {
 		t.Fatalf("preview = %+v", prev)
 	}
-	if len(w.hits) != 0 {
-		t.Fatalf("aucune requête attendue sans titre ni année: %v", w.hits)
+	if hits := w.hitList(); len(hits) != 0 {
+		t.Fatalf("aucune requête attendue sans titre ni année: %v", hits)
 	}
 }
 
@@ -179,16 +253,17 @@ func TestOpenTorrentRecognizesArchiveOrg(t *testing.T) {
 	w.set("archive.test/metadata/fanny-and-alexander-1982_202511",
 		`{"metadata":{"title":"Fanny och Alexander","date":"1982-12-17","external-identifier":"urn:imdb:tt0083922"}}`)
 	w.set("letterboxd.com/imdb/tt0083922/", letterboxdPage("Fanny and Alexander", 1982, "tt0083922"))
-	p, _ := fannyTorrent(t)
+	c.metaWait = 200 * time.Millisecond // the metadata files never come
+	p, h := fannyTorrent(t)
 
-	prev, err := c.OpenTorrent(context.Background(), p)
-	if err != nil {
+	if _, err := c.OpenTorrent(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
+	prev := waitSearch(t, c, h)
 	want := &APIFilm{Title: "Fanny and Alexander", Year: 1982, IMDbID: "tt0083922",
 		Cover: "https://a.ltrbxd.com/resized/film-poster/tt0083922.jpg", Torrents: []APITorrent{}}
 	if !reflect.DeepEqual(prev.Film, want) {
-		t.Fatalf("film = %+v (hits %v)", prev.Film, w.hits)
+		t.Fatalf("film = %+v (hits %v)", prev.Film, w.hitList())
 	}
 	if prev.Note != "Film reconnu grâce à archive.org" {
 		t.Fatalf("note = %q", prev.Note)
@@ -228,22 +303,9 @@ func TestPreviewUpdatesFromNfo(t *testing.T) {
 	}}
 	eng.mu.Unlock()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		prev, err = c.TorrentPreview(h)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !prev.Searching {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("lecture du .nfo jamais finie")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	prev = waitSearch(t, c, h)
 	if prev.Film == nil || prev.Film.IMDbID != "tt0071853" || prev.Film.Title != "Monty Python and the Holy Grail" {
-		t.Fatalf("film = %+v (hits %v)", prev.Film, w.hits)
+		t.Fatalf("film = %+v (hits %v)", prev.Film, w.hitList())
 	}
 	if prev.Note != "Film reconnu grâce au fichier info.nfo" {
 		t.Fatalf("note = %q", prev.Note)
@@ -260,16 +322,8 @@ func TestPreviewStopsSearchingAfterTimeout(t *testing.T) {
 	if _, err := c.OpenTorrent(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		prev, _ := c.TorrentPreview(h)
-		if !prev.Searching {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("la recherche ne s'arrête jamais")
-		}
-		time.Sleep(5 * time.Millisecond)
+	if prev := waitSearch(t, c, h); prev.Note != "Film non reconnu : colle son lien Letterboxd" {
+		t.Fatalf("note = %q", prev.Note)
 	}
 	c.CancelTorrent(h)
 }
@@ -286,6 +340,7 @@ func TestStartTorrentWantsVideosAndQueues(t *testing.T) {
 	if _, err := c.OpenTorrent(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
+	waitFilm(t, c, h)
 	jobs.SetPaused(true)
 	out := filepath.Join(t.TempDir(), "films")
 
@@ -478,5 +533,107 @@ func TestOpenTorrentWithoutVideo(t *testing.T) {
 	}
 	if len(eng.added) != 0 {
 		t.Fatalf("ajouts = %+v", eng.added)
+	}
+}
+
+// The add window never waits for the network: archive.org, Letterboxd and
+// YTS are asked in the background.
+func TestOpenTorrentDoesNotWaitForNetwork(t *testing.T) {
+	isolate(t)
+	c, _, _ := newTest(t, newFakeEngine())
+	c.metaWait = 2 * time.Second
+	w := newWeb(t, c)
+	archive := "archive.test/metadata/fanny-and-alexander-1982_202511"
+	w.set(archive, `{"metadata":{"title":"Fanny och Alexander","date":"1982-12-17","external-identifier":"urn:imdb:tt0083922"}}`)
+	w.set("letterboxd.com/imdb/tt0083922/", letterboxdPage("Fanny and Alexander", 1982, "tt0083922"))
+	release := w.hold(archive)
+	defer release()
+	p, h := fannyTorrent(t)
+
+	done := make(chan APITorrentPreview, 1)
+	go func() {
+		prev, err := c.OpenTorrent(context.Background(), p)
+		if err != nil {
+			t.Error(err)
+		}
+		done <- prev
+	}()
+	var prev APITorrentPreview
+	select {
+	case prev = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("OpenTorrent attend archive.org")
+	}
+	if !prev.Searching || prev.Film != nil || prev.Name != "fanny-and-alexander-1982_202511" {
+		t.Fatalf("aperçu immédiat = %+v", prev)
+	}
+
+	release()
+	deadline := time.Now().Add(5 * time.Second)
+	for prev.Film == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("film jamais trouvé (hits %v)", w.hitList())
+		}
+		time.Sleep(5 * time.Millisecond)
+		prev, _ = c.TorrentPreview(h)
+	}
+	if prev.Film.IMDbID != "tt0083922" || prev.Note != "Film reconnu grâce à archive.org" {
+		t.Fatalf("aperçu = %+v", prev)
+	}
+	c.CancelTorrent(h)
+}
+
+// Two « Télécharger » at once: one job, the other call refused.
+func TestStartTorrentOnlyOnce(t *testing.T) {
+	isolate(t)
+	eng := newFakeEngine()
+	c, _, _ := newTest(t, eng)
+	w := newWeb(t, c)
+	w.set("letterboxd.com/film/faces/", letterboxdPage("Faces", 1968, "tt0062952"))
+	release := w.hold("letterboxd.com/film/faces/")
+	defer release()
+	p, h := writeTorrent(t, "Another_Thing", "http://tracker.test/announce", "", []tfile{{[]string{"a.mkv"}, 300 * mb}})
+	if _, err := c.OpenTorrent(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() {
+			_, err := c.StartTorrent(h, "", "https://letterboxd.com/film/faces/")
+			errs <- err
+		}()
+	}
+	// One call waits on Letterboxd, the other is refused at once.
+	select {
+	case err := <-errs:
+		if err == nil || err.Error() != "téléchargement déjà en cours de lancement" {
+			t.Fatalf("second appel: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("le second appel n'est pas refusé")
+	}
+	release()
+	if err := <-errs; err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := jobs.List(); len(l) != 1 {
+		t.Fatalf("jobs = %+v", l)
+	}
+}
+
+// A failed « Télécharger » can be tried again.
+func TestStartTorrentRetryAfterFailure(t *testing.T) {
+	isolate(t)
+	c, _, _ := newTest(t, newFakeEngine())
+	newWeb(t, c)
+	p, h := writeTorrent(t, "Another_Thing", "http://tracker.test/announce", "", []tfile{{[]string{"a.mkv"}, 300 * mb}})
+	if _, err := c.OpenTorrent(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.StartTorrent(h, "", "https://letterboxd.com/film/inconnu/"); err == nil {
+		t.Fatal("lien Letterboxd introuvable: erreur attendue")
+	}
+	if _, err := c.StartTorrent(h, "", ""); err != nil {
+		t.Fatalf("second essai: %v", err)
 	}
 }

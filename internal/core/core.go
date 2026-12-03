@@ -71,6 +71,7 @@ type Core struct {
 	sessions      map[string]*torrentSession
 	metaWait      time.Duration // how long the metadata files are waited for
 	metaPollEvery time.Duration
+	analyses      sync.WaitGroup // background analyses running
 
 	// Run's state.
 	unreachableSince time.Time

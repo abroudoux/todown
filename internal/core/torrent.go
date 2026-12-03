@@ -46,8 +46,10 @@ type torrentSession struct {
 	early, content, late []identify.Guess
 	best                 identify.Guess
 	film                 *identify.Film
+	resolved             bool // best was looked up
 	note                 string
 	searching            bool
+	starting             bool // StartTorrent is running
 	cancel               context.CancelFunc
 }
 
@@ -92,30 +94,17 @@ func (c *Core) OpenTorrent(ctx context.Context, p string) (APITorrentPreview, er
 		return APITorrentPreview{}, err
 	}
 
-	// What the .torrent tells at once.
+	// What the .torrent tells without the network; the rest (archive.org,
+	// Letterboxd, YTS, the metadata files) comes in the background: the
+	// window shows at once.
 	torrentText := identify.FromText(info.Comment + "\n" + info.Name)
 	if torrentText.From != "" {
 		torrentText.From = "torrent"
 	}
 	s.early = []identify.Guess{torrentText}
-	if id := torrentfile.ArchiveOrgID(info); id != "" {
-		actx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		g, err := identify.ArchiveOrg(actx, c.HTTP, id)
-		cancel()
-		if err != nil {
-			c.logf("%s: archive.org : %v", info.Name, err)
-		}
-		s.early = append(s.early, g)
-	}
 	s.late = []identify.Guess{identify.FromName(info.Name), identify.FromName(path.Base(biggest(videos).Path))}
 	s.best = identify.Best(s.guesses()...)
-	if f, ok := identify.Resolve(ctx, c.HTTP, s.best); ok {
-		s.film = &f
-	}
-	s.note = recognizedNote(s.best, s.film)
-
-	metas := torrentfile.MetaFiles(info)
-	s.searching = len(metas) > 0
+	s.searching = true
 	bg, cancel := context.WithTimeout(context.Background(), c.metaWait)
 	s.cancel = cancel
 
@@ -123,11 +112,11 @@ func (c *Core) OpenTorrent(ctx context.Context, p string) (APITorrentPreview, er
 	c.sessions[hash] = s
 	c.tmu.Unlock()
 
-	if s.searching {
-		go c.readMetaFiles(bg, hash, metas)
-	} else {
-		cancel()
-	}
+	c.analyses.Add(1)
+	go func() {
+		defer c.analyses.Done()
+		c.analyse(bg, hash, torrentfile.ArchiveOrgID(info), torrentfile.MetaFiles(info))
+	}()
 	return c.TorrentPreview(hash)
 }
 
@@ -155,16 +144,34 @@ func (c *Core) addAnalysis(s *torrentSession, dir string) error {
 	return nil
 }
 
-// readMetaFiles reads each metadata file of the torrent once the engine has
-// it complete, until all are read or ctx ends (metaWait), and updates the
-// film when they tell more.
-func (c *Core) readMetaFiles(ctx context.Context, hash string, metas []torrentfile.File) {
+// analyse does the network part of the recognition, within ctx (metaWait):
+// archive.org, then the film of the best guess (Letterboxd, YTS), then the
+// metadata files once the engine has them, the film being resolved again
+// each time the best guess changes. The session ends searching once all is
+// done or ctx ends.
+func (c *Core) analyse(ctx context.Context, hash, archiveID string, metas []torrentfile.File) {
 	defer c.endSearch(hash)
+	if archiveID != "" {
+		g, err := identify.ArchiveOrg(ctx, c.HTTP, archiveID)
+		if err != nil {
+			c.logf("%s: archive.org : %v", archiveID, err)
+		} else if !c.withSession(hash, func(s *torrentSession) { s.early = append(s.early, g) }) {
+			return
+		}
+	}
+	c.resolveBest(ctx, hash)
+	c.readMetaFiles(ctx, hash, metas)
+}
+
+// readMetaFiles reads each metadata file of the torrent once the engine has
+// it complete, until all are read or ctx ends, and updates the film when
+// they tell more.
+func (c *Core) readMetaFiles(ctx context.Context, hash string, metas []torrentfile.File) {
 	left := map[int]torrentfile.File{}
 	for _, f := range metas {
 		left[f.Index] = f
 	}
-	for len(left) > 0 {
+	for len(left) > 0 && ctx.Err() == nil {
 		if files, err := c.eng.Files(hash); err == nil {
 			for _, f := range files {
 				m, ok := left[f.Index]
@@ -172,9 +179,9 @@ func (c *Core) readMetaFiles(ctx context.Context, hash string, metas []torrentfi
 					continue
 				}
 				delete(left, f.Index)
-				g, ok := c.readMetaFile(hash, m)
-				if ok {
-					c.addContentGuess(ctx, hash, g)
+				if g, ok := c.readMetaFile(hash, m); ok {
+					c.withSession(hash, func(s *torrentSession) { s.content = append(s.content, g) })
+					c.resolveBest(ctx, hash)
 				}
 			}
 		}
@@ -191,17 +198,15 @@ func (c *Core) readMetaFiles(ctx context.Context, hash string, metas []torrentfi
 
 // readMetaFile reads one downloaded metadata file of the session's torrent.
 func (c *Core) readMetaFile(hash string, m torrentfile.File) (identify.Guess, bool) {
-	c.tmu.Lock()
-	s := c.sessions[hash]
-	if s == nil {
-		c.tmu.Unlock()
+	var name, p string
+	if !c.withSession(hash, func(s *torrentSession) {
+		name, p = s.info.Name, filepath.Join(s.dir, s.info.Name)
+		if s.isDir {
+			p = filepath.Join(p, filepath.FromSlash(m.Path))
+		}
+	}) {
 		return identify.Guess{}, false
 	}
-	name, p := s.info.Name, filepath.Join(s.dir, s.info.Name)
-	if s.isDir {
-		p = filepath.Join(p, filepath.FromSlash(m.Path))
-	}
-	c.tmu.Unlock()
 	f, err := os.Open(p)
 	if err != nil {
 		c.logf("%s: lecture de %s : %v", name, m.Path, err)
@@ -220,40 +225,51 @@ func (c *Core) readMetaFile(hash string, m torrentfile.File) (identify.Guess, bo
 	return g, true
 }
 
-// addContentGuess adds what a metadata file told and resolves the film
-// again when the best guess changed.
-func (c *Core) addContentGuess(ctx context.Context, hash string, g identify.Guess) {
+// resolveBest looks up the film of the session's best guess, unless that
+// guess was already looked up. A film found replaces the one shown.
+func (c *Core) resolveBest(ctx context.Context, hash string) {
+	var best identify.Guess
+	if !c.withSession(hash, func(s *torrentSession) { best = identify.Best(s.guesses()...) }) {
+		return
+	}
 	c.tmu.Lock()
 	s := c.sessions[hash]
-	if s == nil {
+	if s == nil || (s.resolved && s.best == best) {
 		c.tmu.Unlock()
 		return
 	}
-	s.content = append(s.content, g)
-	best := identify.Best(s.guesses()...)
-	changed := best != s.best
+	s.best = best
 	c.tmu.Unlock()
-	if !changed {
-		return
-	}
 	f, ok := identify.Resolve(ctx, c.HTTP, best)
-	c.tmu.Lock()
-	defer c.tmu.Unlock()
-	if s := c.sessions[hash]; s != nil {
-		s.best = best
+	c.withSession(hash, func(s *torrentSession) {
+		s.resolved = true
 		if ok {
 			s.film = &f
+			s.note = recognizedNote(best, s.film)
 		}
-		s.note = recognizedNote(s.best, s.film)
+	})
+}
+
+// withSession runs fn on the session of hash under the lock; it reports
+// whether the session still exists.
+func (c *Core) withSession(hash string, fn func(s *torrentSession)) bool {
+	c.tmu.Lock()
+	defer c.tmu.Unlock()
+	s := c.sessions[hash]
+	if s == nil {
+		return false
 	}
+	fn(s)
+	return true
 }
 
 func (c *Core) endSearch(hash string) {
-	c.tmu.Lock()
-	defer c.tmu.Unlock()
-	if s := c.sessions[hash]; s != nil {
+	c.withSession(hash, func(s *torrentSession) {
 		s.searching = false
-	}
+		if s.film == nil {
+			s.note = recognizedNote(s.best, nil)
+		}
+	})
 }
 
 func (c *Core) session(hash string) *torrentSession {
@@ -297,10 +313,24 @@ func (c *Core) StartTorrent(hash, outDir, letterboxdLink string) (APIJob, error)
 		return APIJob{}, ErrNoEngine
 	}
 	hash = strings.ToLower(hash)
-	s := c.session(hash)
-	if s == nil {
+	c.tmu.Lock()
+	s := c.sessions[hash]
+	switch {
+	case s == nil:
+		c.tmu.Unlock()
 		return APIJob{}, ErrNoSession
+	case s.starting:
+		c.tmu.Unlock()
+		return APIJob{}, errors.New("téléchargement déjà en cours de lancement")
 	}
+	s.starting = true
+	c.tmu.Unlock()
+	started := false
+	defer func() {
+		if !started {
+			c.withSession(hash, func(s *torrentSession) { s.starting = false })
+		}
+	}()
 	if outDir == "" {
 		outDir = c.filmsDir()
 	}
@@ -388,6 +418,7 @@ func (c *Core) StartTorrent(hash, outDir, letterboxdLink string) (APIJob, error)
 		return APIJob{}, err
 	}
 	dropSource(j) // the engine has it
+	started = true
 	c.forgetSession(hash)
 	c.logf("%s: téléchargement lancé depuis un .torrent", j.Name())
 	c.wake()
