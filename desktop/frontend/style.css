@@ -456,7 +456,7 @@ input.wide { width: 100%; }
 .film-head, .list-head { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
 .film-head h2, .list-head h2 { font-size: 18px; margin: 0 0 2px; }
 .film-head p { margin: 0; }
-#film-cover {
+#film-cover, #torrent-cover {
   width: 72px;
   height: 108px;
   object-fit: cover;
@@ -465,6 +465,25 @@ input.wide { width: 100%; }
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
 }
 .list-icon { font-size: 26px; color: var(--muted); }
+.torrent-head { min-width: 0; }
+.torrent-head h2 { overflow-wrap: anywhere; }
+.torrent-head .hint { margin-top: 6px; }
+.searching::before { content: "◷ "; }
+.torrent-videos {
+  max-height: 120px;
+  overflow: auto;
+  margin: 4px 0 14px;
+  padding: 4px 8px 4px 24px;
+  border: 1px solid var(--separator);
+  border-radius: 6px;
+  font-size: 12px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.torrent-videos li { overflow-wrap: anywhere; }
+.torrent-link { display: block; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
+.torrent-link input { margin-top: 4px; }
+.torrent-link.first { font-weight: 600; color: inherit; }
 .list-head p { margin: 0; }
 .row-field .label { font-weight: 500; }
 

@@ -24,11 +24,27 @@ export function Add(link: string, hash: string): $CancellablePromise<void> {
 }
 
 /**
+ * CancelTorrent removes the opened torrent (« Annuler », or the sheet
+ * closed another way).
+ */
+export function CancelTorrent(hash: string): $CancellablePromise<void> {
+    return $Call.ByID(3352118193, hash);
+}
+
+/**
  * ChooseListLocation is « Modifier… » of the list sheet: the native folder
  * picker, from the current place.
  */
 export function ChooseListLocation(parent: string, folder: string): $CancellablePromise<$models.ListLocation> {
     return $Call.ByID(4090439525, parent, folder);
+}
+
+/**
+ * ChooseTorrentLocation is « Modifier… » of the sheet of a .torrent: the
+ * native folder picker, from the current place.
+ */
+export function ChooseTorrentLocation(parent: string): $CancellablePromise<$models.ListLocation> {
+    return $Call.ByID(2925929683, parent);
 }
 
 export function ClearMissing(): $CancellablePromise<void> {
@@ -73,6 +89,14 @@ export function Missing(): $CancellablePromise<$models.MissingView> {
  */
 export function OpenFilmsDir(): $CancellablePromise<void> {
     return $Call.ByID(1735771153);
+}
+
+/**
+ * OpenTorrent starts the analysis of the .torrent at path (given by
+ * TakeLink) and returns the sheet at once; TorrentPreview completes it.
+ */
+export function OpenTorrent(path: string): $CancellablePromise<$models.TorrentPreview> {
+    return $Call.ByID(3419421639, path);
 }
 
 /**
@@ -134,6 +158,14 @@ export function ShowSettings(): $CancellablePromise<void> {
 }
 
 /**
+ * StartTorrent downloads the torrent into outDir ("" = the films folder),
+ * as the film of the Letterboxd link letterboxd when one is typed.
+ */
+export function StartTorrent(hash: string, outDir: string, letterboxd: string): $CancellablePromise<void> {
+    return $Call.ByID(3936993085, hash, outDir, letterboxd);
+}
+
+/**
  * Status is the main window: downloads, global button, status bar and the
  * films not downloaded.
  */
@@ -143,8 +175,16 @@ export function Status(): $CancellablePromise<$models.MainView> {
 
 /**
  * TakeLink returns the Letterboxd link of the todown:// link that opened
- * the app (betterboxd « Download with todown »), once; "" when none.
+ * the app (betterboxd « Download with todown »), or the absolute path of the
+ * .torrent file opened with it (ends in .torrent), once; "" when none.
  */
 export function TakeLink(): $CancellablePromise<string> {
     return $Call.ByID(2816205300);
+}
+
+/**
+ * TorrentPreview is where the analysis of an opened torrent stands.
+ */
+export function TorrentPreview(hash: string): $CancellablePromise<$models.TorrentPreview> {
+    return $Call.ByID(3216974581, hash);
 }

@@ -491,6 +491,49 @@ export enum ToolStatus {
 };
 
 /**
+ * TorrentPreview is the add sheet of an opened .torrent: the film
+ * recognized so far (else the torrent's name as title), its size and
+ * videos, and whether the torrent's own files are still being read.
+ */
+export interface TorrentPreview {
+    "hash": string;
+    "title": string;
+    "year": string;
+    "cover": string;
+    "size": string;
+
+    /**
+     * Videos are the names of the videos; VideosLabel says what becomes of
+     * them when there are several ("" for one).
+     */
+    "videos": string[] | null;
+    "videos_label": string;
+    "searching": boolean;
+
+    /**
+     * Status is shown while Searching.
+     */
+    "status": string;
+
+    /**
+     * Note tells how the film was recognized (from the host).
+     */
+    "note": string;
+
+    /**
+     * Recognized: a film was found (else the Letterboxd field comes first).
+     */
+    "recognized": boolean;
+
+    /**
+     * Parent is the folder the film goes to by default (the films folder),
+     * Location the same for display; only OpenTorrent fills them.
+     */
+    "parent": string;
+    "location": string;
+}
+
+/**
  * UpdateOffer is a newer version proposed to the user.
  */
 export interface UpdateOffer {

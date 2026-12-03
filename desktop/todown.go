@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -31,6 +32,10 @@ type todownHost interface {
 	ClearMissing(ctx context.Context) error
 	// Restart stops the host gracefully and starts it again (engine switch).
 	Restart(ctx context.Context) error
+	OpenTorrent(ctx context.Context, path string) (core.APITorrentPreview, error)
+	TorrentPreview(ctx context.Context, hash string) (core.APITorrentPreview, error)
+	StartTorrent(ctx context.Context, hash, outDir, letterboxd string) (core.APIJob, error)
+	CancelTorrent(ctx context.Context, hash string) error
 }
 
 // Todown is the Wails service of the main window. Like Setup, it is a
@@ -333,6 +338,131 @@ func (s *Todown) ChooseListLocation(ctx context.Context, parent, folder string) 
 		return ListLocation{}, nil
 	}
 	return ListLocation{Parent: dir, Location: shortHome(filepath.Join(dir, folder), s.home)}, nil
+}
+
+// TorrentPreview is the add sheet of an opened .torrent: the film
+// recognized so far (else the torrent's name as title), its size and
+// videos, and whether the torrent's own files are still being read.
+type TorrentPreview struct {
+	Hash  string `json:"hash"`
+	Title string `json:"title"`
+	Year  string `json:"year"`
+	Cover string `json:"cover"`
+	Size  string `json:"size"`
+	// Videos are the names of the videos; VideosLabel says what becomes of
+	// them when there are several ("" for one).
+	Videos      []string `json:"videos"`
+	VideosLabel string   `json:"videos_label"`
+	Searching   bool     `json:"searching"`
+	// Status is shown while Searching.
+	Status string `json:"status"`
+	// Note tells how the film was recognized (from the host).
+	Note string `json:"note"`
+	// Recognized: a film was found (else the Letterboxd field comes first).
+	Recognized bool `json:"recognized"`
+	// Parent is the folder the film goes to by default (the films folder),
+	// Location the same for display; only OpenTorrent fills them.
+	Parent   string `json:"parent"`
+	Location string `json:"location"`
+}
+
+func torrentView(p core.APITorrentPreview) TorrentPreview {
+	v := TorrentPreview{Hash: p.Hash, Title: p.Name, Size: formatBytes(p.Size), Videos: []string{}, Searching: p.Searching, Note: p.Note}
+	if f := p.Film; f != nil {
+		v.Recognized = true
+		v.Title, v.Cover = f.Title, httpsOnly(f.Cover)
+		if f.Year > 0 {
+			v.Year = strconv.Itoa(f.Year)
+		}
+	}
+	for _, name := range p.Videos {
+		v.Videos = append(v.Videos, path.Base(name)) // torrent paths use /
+	}
+	if n := len(v.Videos); n > 1 {
+		v.VideosLabel = fmt.Sprintf("%d vidéos : un .mkv chacune, dans un dossier", n)
+	}
+	if v.Searching {
+		v.Status = "Recherche d'informations dans le torrent…"
+	}
+	return v
+}
+
+// OpenTorrent starts the analysis of the .torrent at path (given by
+// TakeLink) and returns the sheet at once; TorrentPreview completes it.
+func (s *Todown) OpenTorrent(ctx context.Context, path string) (TorrentPreview, error) {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return TorrentPreview{}, err
+	}
+	p, err := h.OpenTorrent(ctx, path)
+	if err != nil {
+		return TorrentPreview{}, err
+	}
+	v := torrentView(p)
+	v.Location = "Dossier des films"
+	if st, err := h.Status(ctx); err == nil && st.OutDir != "" {
+		v.Parent, v.Location = st.OutDir, shortHome(st.OutDir, s.home)
+	}
+	return v, nil
+}
+
+// TorrentPreview is where the analysis of an opened torrent stands.
+func (s *Todown) TorrentPreview(ctx context.Context, hash string) (TorrentPreview, error) {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return TorrentPreview{}, err
+	}
+	p, err := h.TorrentPreview(ctx, hash)
+	if err != nil {
+		return TorrentPreview{}, err
+	}
+	return torrentView(p), nil
+}
+
+// StartTorrent downloads the torrent into outDir ("" = the films folder),
+// as the film of the Letterboxd link letterboxd when one is typed.
+func (s *Todown) StartTorrent(ctx context.Context, hash, outDir, letterboxd string) error {
+	if strings.TrimSpace(letterboxd) != "" {
+		l, err := letterboxdLink(letterboxd)
+		if err != nil {
+			return err
+		}
+		letterboxd = l
+	} else {
+		letterboxd = ""
+	}
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = h.StartTorrent(ctx, hash, outDir, letterboxd)
+	return err
+}
+
+// CancelTorrent removes the opened torrent (« Annuler », or the sheet
+// closed another way).
+func (s *Todown) CancelTorrent(ctx context.Context, hash string) error {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	return h.CancelTorrent(ctx, hash)
+}
+
+// ChooseTorrentLocation is « Modifier… » of the sheet of a .torrent: the
+// native folder picker, from the current place.
+func (s *Todown) ChooseTorrentLocation(ctx context.Context, parent string) (ListLocation, error) {
+	if s.pickDir == nil {
+		return ListLocation{}, errors.New("sélecteur de dossier indisponible")
+	}
+	dir, err := s.pickDir("Emplacement du film", parent)
+	if err != nil {
+		return ListLocation{}, fmt.Errorf("sélecteur de dossier : %w", err)
+	}
+	if dir == "" {
+		return ListLocation{}, nil
+	}
+	return ListLocation{Parent: dir, Location: shortHome(dir, s.home)}, nil
 }
 
 // Pause pauses (or resumes) one download.

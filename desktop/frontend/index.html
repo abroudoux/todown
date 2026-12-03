@@ -211,6 +211,38 @@
           <button type="submit" class="btn primary" id="list-import">Tout télécharger</button>
         </div>
       </form>
+
+      <!-- Un .torrent ouvert avec todown : le film reconnu se complète
+           pendant l'analyse. -->
+      <form method="dialog" id="torrent-step" class="step" hidden>
+        <div class="film-head">
+          <img id="torrent-cover" class="cover" alt="" hidden />
+          <div class="torrent-head">
+            <h2 id="torrent-title"></h2>
+            <p class="muted" id="torrent-year"></p>
+            <p class="muted" id="torrent-size"></p>
+            <p class="muted hint searching" id="torrent-status" hidden></p>
+            <p class="muted hint" id="torrent-note" hidden></p>
+          </div>
+        </div>
+        <div id="torrent-videos" hidden>
+          <p class="muted small-line" id="torrent-videos-label"></p>
+          <ul class="torrent-videos" id="torrent-videos-list"></ul>
+        </div>
+        <label class="torrent-link" id="torrent-link-label">Ce n'est pas le bon film ? Colle le lien Letterboxd
+          <input type="text" id="torrent-link" class="wide" placeholder="https://letterboxd.com/film/…" autocapitalize="off" spellcheck="false" />
+        </label>
+        <div class="group row-field">
+          <span class="label">Emplacement</span>
+          <span class="path muted" id="torrent-location"></span>
+          <button type="button" class="btn" id="torrent-choose">Modifier…</button>
+        </div>
+        <p class="error hint" id="torrent-error" hidden></p>
+        <div class="actions">
+          <button type="button" class="btn" data-cancel>Annuler</button>
+          <button type="submit" class="btn primary" id="torrent-download">Télécharger</button>
+        </div>
+      </form>
     </dialog>
 
     <!-- Films de listes non téléchargés. -->

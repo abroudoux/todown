@@ -3,7 +3,7 @@
 // (every label, badge and line comes from Go) and calls it; it never reads
 // the clipboard.
 import { Events } from "@wailsio/runtime";
-import { Todown, Updates, type ListFilm, type MainView, type Preview, type Row, type UpdateOffer as Offer } from "./bindings/github.com/abroudoux/todown/desktop";
+import { Todown, Updates, type ListFilm, type MainView, type Preview, type Row, type TorrentPreview, type UpdateOffer as Offer } from "./bindings/github.com/abroudoux/todown/desktop";
 import { LinkOpen, MenuAdd, MenuDeleteSelection, UpdateOffer, UpdateProgress } from "./bindings/events";
 import { Selection, isContextClick, toggleKey } from "./selection";
 import { guardDrops, textIntoField } from "./nodrop";
@@ -394,14 +394,23 @@ let preview: Preview | null = null;
 let listParent = ""; // place chosen for the list; "" = the host's default
 let busy = false;
 
-function step(name: "link" | "film" | "list") {
+function step(name: "link" | "film" | "list" | "torrent") {
   $("link-step").hidden = name !== "link";
   $("film-step").hidden = name !== "film";
   $("list-step").hidden = name !== "list";
+  $("torrent-step").hidden = name !== "torrent";
+}
+
+// isTorrentPath: TakeLink gives either a Letterboxd link or the path of a
+// .torrent file opened with todown.
+function isTorrentPath(link: string) {
+  return /\.torrent$/i.test(link) && !/^https?:/i.test(link);
 }
 
 function openAdd(link = "") {
   closeMenu();
+  if (torrentStarting) return;
+  dropTorrent();
   preview = null;
   listParent = "";
   $<HTMLInputElement>("link").value = link;
@@ -415,6 +424,7 @@ function openAdd(link = "") {
 }
 
 function closeAdd() {
+  if (torrentStarting) return; // « Télécharger » is under way
   $<HTMLDialogElement>("add-sheet").close();
 }
 
@@ -618,6 +628,152 @@ async function importList() {
   }
 }
 
+// --- A .torrent opened with todown ---
+
+// torrent: the sheet of the opened torrent; null when none. Until
+// « Télécharger » succeeds, closing the sheet in any way removes it.
+let torrent: TorrentPreview | null = null;
+let torrentParent = ""; // folder chosen; "" = the films folder
+let torrentStarting = false;
+let torrentPoll: number | undefined;
+// torrentGen changes whenever the torrent of the sheet is dropped: an
+// answer for an older one is ignored.
+let torrentGen = 0;
+
+async function openTorrent(path: string) {
+  closeMenu();
+  if (torrentStarting) return;
+  dropTorrent();
+  const gen = torrentGen;
+  preview = null;
+  torrentParent = "";
+  setTorrentLocation("");
+  const d = $<HTMLDialogElement>("add-sheet");
+  // The sheet opens at once, with the file's name until the host answers.
+  showTorrent({
+    hash: "", title: path.split(/[\\/]/).pop() ?? path, year: "", cover: "", size: "", videos: [], videos_label: "",
+    searching: true, status: "", note: "", recognized: false, parent: "", location: "",
+  });
+  $<HTMLInputElement>("torrent-link").value = "";
+  $<HTMLButtonElement>("torrent-download").disabled = true;
+  step("torrent");
+  if (!d.open) d.showModal();
+  $("torrent-download").focus();
+  try {
+    const t = await Todown.OpenTorrent(path);
+    // The sheet was closed (or another torrent opened) meanwhile.
+    if (gen !== torrentGen) {
+      if (torrent?.hash !== t.hash) void Todown.CancelTorrent(t.hash).catch(() => {});
+      return;
+    }
+    torrentParent = t.parent;
+    showTorrent(t);
+    $<HTMLButtonElement>("torrent-download").disabled = false;
+    $("torrent-download").focus();
+    pollTorrent(t.hash);
+  } catch (err) {
+    if (gen !== torrentGen) return;
+    torrent = null;
+    setText("torrent-error", "⚠ " + message(err));
+  }
+}
+
+function showTorrent(t: TorrentPreview) {
+  torrent = t;
+  const cover = $<HTMLImageElement>("torrent-cover");
+  cover.hidden = t.cover === "";
+  if (t.cover && cover.src !== t.cover) cover.src = t.cover;
+  $("torrent-title").textContent = t.title;
+  setText("torrent-year", t.year);
+  setText("torrent-size", t.size);
+  setText("torrent-status", t.searching ? t.status : "");
+  setText("torrent-note", t.note);
+  const videos = t.videos ?? [];
+  $("torrent-videos").hidden = t.videos_label === "";
+  $("torrent-videos-label").textContent = t.videos_label;
+  $("torrent-videos-list").replaceChildren(...(t.videos_label === "" ? [] : videos.map((v) => el("li", "", v))));
+  // Nothing recognized: the Letterboxd field comes first.
+  $("torrent-link-label").classList.toggle("first", !t.recognized && !t.searching);
+  // Only the first answer has the place: it stays the one shown (or chosen).
+  if (t.location !== "") setTorrentLocation(t.location);
+  setText("torrent-error", "");
+}
+
+function setTorrentLocation(location: string) {
+  $("torrent-location").textContent = "‎" + location + "‎";
+  $("torrent-location").title = location;
+}
+
+// pollTorrent asks every second where the analysis stands, until it is
+// over or the sheet is closed.
+function pollTorrent(hash: string) {
+  window.clearTimeout(torrentPoll);
+  if (!torrent?.searching) return;
+  torrentPoll = window.setTimeout(async () => {
+    if (torrent?.hash !== hash) return;
+    try {
+      const t = await Todown.TorrentPreview(hash);
+      if (torrent?.hash !== hash) return;
+      showTorrent(t);
+    } catch {
+      // Asked again in a second.
+    }
+    pollTorrent(hash);
+  }, 1000);
+}
+
+// dropTorrent removes the opened torrent from the host unless it was
+// started, and stops the polling.
+function dropTorrent() {
+  torrentGen++;
+  window.clearTimeout(torrentPoll);
+  const hash = torrent?.hash ?? "";
+  torrent = null;
+  if (hash !== "") void Todown.CancelTorrent(hash).catch(() => {});
+}
+
+async function startTorrent() {
+  const t = torrent;
+  if (busy || !t || t.hash === "") return;
+  setText("torrent-error", "");
+  setBusy("torrent-download", true, view?.texts.starting ?? "…");
+  torrentStarting = true;
+  try {
+    await Todown.StartTorrent(t.hash, torrentParent, $<HTMLInputElement>("torrent-link").value);
+    window.clearTimeout(torrentPoll);
+    torrent = null; // started: closing no longer removes it
+    torrentStarting = false;
+    closeAdd();
+    await refresh();
+  } catch (err) {
+    setText("torrent-error", "⚠ " + message(err));
+  } finally {
+    torrentStarting = false;
+    setBusy("torrent-download", false, "");
+  }
+}
+
+$("torrent-choose").addEventListener("click", async () => {
+  if (!torrent || torrent.hash === "") return;
+  try {
+    const loc = await Todown.ChooseTorrentLocation(torrentParent);
+    if (loc.parent !== "") {
+      torrentParent = loc.parent;
+      setTorrentLocation(loc.location);
+    }
+  } catch (err) {
+    setText("torrent-error", "⚠ " + message(err));
+  }
+});
+$("torrent-step").addEventListener("submit", (e) => {
+  e.preventDefault();
+  startTorrent();
+});
+// Échap while « Télécharger » is under way: the sheet stays.
+$("add-sheet").addEventListener("cancel", (e) => {
+  if (torrentStarting) e.preventDefault();
+});
+
 $("link-step").addEventListener("submit", (e) => {
   e.preventDefault();
   search();
@@ -636,6 +792,7 @@ $("link").addEventListener("input", () => {
 document.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", closeAdd));
 $("add-sheet").addEventListener("close", () => {
   preview = null;
+  dropTorrent();
   $("downloads").focus();
 });
 $("add").addEventListener("click", () => openAdd());
@@ -800,7 +957,9 @@ async function openPendingLink() {
   // Another dialog open: the link stays in the app until the next one.
   if (!started || (anyDialogOpen() && !$<HTMLDialogElement>("add-sheet").open)) return;
   const link = await Todown.TakeLink();
-  if (link !== "") openAdd(link);
+  if (link === "") return;
+  if (isTorrentPath(link)) void openTorrent(link);
+  else openAdd(link);
 }
 Events.On(LinkOpen, () => void openPendingLink());
 Events.On(MenuDeleteSelection, () => {

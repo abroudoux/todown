@@ -29,6 +29,44 @@ type fakeCore struct {
 	removedM  []string
 	deleteErr []string
 	restarts  int
+	torrents  map[string]core.APITorrentPreview
+	opened    []string // paths of the .torrent files opened
+	started   []string // hash|outDir|letterboxd
+	cancelled []string
+}
+
+func (f *fakeCore) OpenTorrent(_ context.Context, path string) (core.APITorrentPreview, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.opened = append(f.opened, path)
+	for _, p := range f.torrents {
+		return p, nil
+	}
+	return core.APITorrentPreview{}, errors.New("pas un .torrent")
+}
+
+func (f *fakeCore) TorrentPreview(_ context.Context, hash string) (core.APITorrentPreview, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.torrents[hash]
+	if !ok {
+		return p, errors.New("torrent inconnu")
+	}
+	return p, nil
+}
+
+func (f *fakeCore) StartTorrent(_ context.Context, hash, outDir, letterboxd string) (core.APIJob, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.started = append(f.started, hash+"|"+outDir+"|"+letterboxd)
+	return core.APIJob{Hash: hash, State: "pending"}, nil
+}
+
+func (f *fakeCore) CancelTorrent(_ context.Context, hash string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cancelled = append(f.cancelled, hash)
+	return nil
 }
 
 // Restart is the host restarting: it then runs the configured engine.
@@ -573,5 +611,79 @@ func TestTextsFromGo(t *testing.T) {
 	if x.Play != "Lire" || x.Remove != "Retirer…" || x.RemoveSelection != "Retirer la sélection…" || x.RetryList != "Réessayer la liste" ||
 		x.Searching != "Recherche…" || x.Adding == "" || x.Starting == "" {
 		t.Fatalf("textes: %+v", x)
+	}
+}
+
+// Brief, step 1: the sheet of an opened .torrent, ready to show.
+func TestOpenTorrentView(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	f.status.OutDir = "/Users/marie/Films"
+	f.torrents = map[string]core.APITorrentPreview{"abc": {
+		Hash: "abc", Name: "Fanny.och.Alexander.1982.1080p", Size: 3_500_000_000, Searching: true,
+		Videos: []string{"Fanny och Alexander/Episode 1.mkv", "Fanny och Alexander/Episode 2.mkv", "Fanny och Alexander/Episode 3.mkv", "Fanny och Alexander/Episode 4.mkv"},
+	}}
+	s, _ := newTodown(f)
+	v, err := s.OpenTorrent(ctx, "/Users/marie/Downloads/fanny.torrent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.opened) != 1 || f.opened[0] != "/Users/marie/Downloads/fanny.torrent" {
+		t.Fatalf("ouverts: %v", f.opened)
+	}
+	if v.Hash != "abc" || v.Size != "3,5 Go" || !v.Searching || v.Status != "Recherche d'informations dans le torrent…" {
+		t.Fatalf("vue: %+v", v)
+	}
+	// Nothing recognized yet: the torrent's name stands for the title.
+	if v.Title != "Fanny.och.Alexander.1982.1080p" || v.Year != "" || v.Cover != "" {
+		t.Fatalf("sans film: %+v", v)
+	}
+	if len(v.Videos) != 4 || v.Videos[0] != "Episode 1.mkv" || v.VideosLabel != "4 vidéos : un .mkv chacune, dans un dossier" {
+		t.Fatalf("vidéos: %v %q", v.Videos, v.VideosLabel)
+	}
+	if v.Parent != "/Users/marie/Films" || (runtime.GOOS != "windows" && v.Location != "~/Films") {
+		t.Fatalf("emplacement: %q %q", v.Parent, v.Location)
+	}
+
+	// The analysis found the film.
+	f.torrents["abc"] = core.APITorrentPreview{
+		Hash: "abc", Name: "Fanny.och.Alexander.1982.1080p", Size: 3_500_000_000,
+		Videos: []string{"x.mkv"}, Note: "Reconnu grâce au fichier .nfo",
+		Film: &core.APIFilm{Title: "Fanny et Alexandre", Year: 1982, Cover: "https://img/c.jpg"},
+	}
+	v, err = s.TorrentPreview(ctx, "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Searching || v.Status != "" || v.Title != "Fanny et Alexandre" || v.Year != "1982" || v.Cover != "https://img/c.jpg" || v.Note != "Reconnu grâce au fichier .nfo" {
+		t.Fatalf("film trouvé: %+v", v)
+	}
+	// One video: no list.
+	if v.VideosLabel != "" || len(v.Videos) != 1 {
+		t.Fatalf("une vidéo: %v %q", v.Videos, v.VideosLabel)
+	}
+}
+
+// Brief, step 1: « Télécharger » passes the folder and the Letterboxd link
+// typed by the user; a link from elsewhere is refused before the host.
+func TestStartTorrentPassesLetterboxdOverride(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	s, _ := newTodown(f)
+	if err := s.StartTorrent(ctx, "abc", "/Volumes/Externe", "  https://letterboxd.com/film/fanny-and-alexander/ "); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StartTorrent(ctx, "def", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StartTorrent(ctx, "ghi", "", "https://example.com/x"); err != ErrNotLetterboxd {
+		t.Fatalf("lien d'ailleurs: %v", err)
+	}
+	want := []string{"abc|/Volumes/Externe|https://letterboxd.com/film/fanny-and-alexander/", "def||"}
+	if !reflect.DeepEqual(f.started, want) {
+		t.Fatalf("lancés: %v", f.started)
+	}
+	if err := s.CancelTorrent(ctx, "def"); err != nil || len(f.cancelled) != 1 || f.cancelled[0] != "def" {
+		t.Fatalf("annulé: %v %v", err, f.cancelled)
 	}
 }

@@ -34,6 +34,7 @@ export type {
     SettingsView,
     Texts,
     ToolRow,
+    TorrentPreview,
     UpdateOffer,
     UpdateProgress,
     Version
