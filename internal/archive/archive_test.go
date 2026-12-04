@@ -223,3 +223,64 @@ func TestURLs(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestVideosUnknownHeightOriginalDoesNotBlockDerivative(t *testing.T) {
+	it := Item{Files: []File{
+		{Name: "a.avi", Source: "original", Format: "AVI"},
+		{Name: "a.mp4", Source: "derivative", Format: "MPEG4", Height: 480, Length: 5000},
+	}}
+	if got := names(Videos(it)); !reflect.DeepEqual(got, []string{"a.mp4"}) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestFindNoRequestWithoutTitleOrYear(t *testing.T) {
+	var q, ua string
+	fakeArchive(t, []fakeItem{{id: "a", title: "X", year: "1922", height: 720, length: 100}}, &q, &ua)
+	for _, w := range []Want{{Title: "", Year: 1922}, {Title: "[1922]", Year: 1922}, {Title: "X", Year: 0}} {
+		got, err := Find(context.Background(), http.DefaultClient, w)
+		if err != nil || len(got) != 0 {
+			t.Errorf("%+v: got %v, %v", w, got, err)
+		}
+	}
+	if q != "" {
+		t.Fatalf("a request was sent: %q", q)
+	}
+}
+
+func TestFindQueryLowerCasesTitle(t *testing.T) {
+	var q, ua string
+	fakeArchive(t, nil, &q, &ua)
+	if _, err := Find(context.Background(), http.DefaultClient, Want{Title: "Romeo AND Juliet NOT OR", Year: 1968}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(q, "title:(romeo and juliet not or)") {
+		t.Fatalf("query %q", q)
+	}
+}
+
+func TestFindParsesOddMetadata(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/advancedsearch.php", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"response":{"docs":[{"identifier":"odd","title":"Odd Film","year":1950,"downloads":7}]}}`)
+	})
+	mux.HandleFunc("/metadata/odd", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"metadata":{"title":"Odd Film","year":["1950","1951"]},"files":[
+			{"name":"odd.mp4","source":"original","format":"MPEG4","height":"720","length":"1:29:33","size":"100"},
+			{"name":"odd_extra.mkv","source":"original","format":"Matroska"},
+			{"name":"odd.jpg","source":"original","format":"JPEG"}]}`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	old := BaseURL
+	BaseURL = srv.URL
+	defer func() { BaseURL = old }()
+	got, err := Find(context.Background(), http.DefaultClient, Want{Title: "Odd Film", Year: 1950, Runtime: 90})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	c := got[0]
+	if c.Item.Year != 1950 || len(c.Videos) != 1 || c.Videos[0].Length != 5373 || c.Size != 100 || !c.Sure {
+		t.Fatalf("got %+v", c)
+	}
+}

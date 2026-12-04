@@ -104,11 +104,11 @@ func Videos(it Item) []File {
 		}
 	}
 	// A low original still counts as an original video: derivatives do not
-	// replace it.
+	// replace it. An original of unknown height does not count.
 	hasOriginal := len(originals) > 0
 	if !hasOriginal {
 		for _, f := range it.Files {
-			if isVideo(f.Name) && f.Source == "original" {
+			if isVideo(f.Name) && f.Source == "original" && f.Height > 0 {
 				hasOriginal = true
 				break
 			}
@@ -254,6 +254,7 @@ var luceneSpecial = regexp.MustCompile(`[^\p{L}\p{N}' ]+`)
 
 func searchQuery(w Want) string {
 	title := strings.Join(strings.Fields(luceneSpecial.ReplaceAllString(w.Title, " ")), " ")
+	title = strings.ToLower(title) // AND, OR, NOT in a title are not operators
 	return fmt.Sprintf("title:(%s) AND year:%d AND mediatype:movies", title, w.Year)
 }
 
@@ -366,6 +367,9 @@ func candidate(it Item, w Want) (Candidate, bool) {
 // metadata cannot be read are skipped; when ctx ends, what was found so far is
 // returned. An error means the search itself failed.
 func Find(ctx context.Context, hc *http.Client, w Want) ([]Candidate, error) {
+	if CleanTitle(w.Title) == "" || w.Year == 0 {
+		return nil, nil
+	}
 	hits, err := search(ctx, hc, w)
 	if err != nil {
 		return nil, err
