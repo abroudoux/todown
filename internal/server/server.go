@@ -30,6 +30,8 @@
 //	GET  /missing                   core.APIMissingReport
 //	POST /missing-clear             {"ok":true}
 //	POST /missing-remove {ids}      {"ok":true}
+//	POST /missing-add  {id, hash}   core.APIJob: downloads a film not downloaded
+//	                                into its list folder, and forgets it
 //	POST /clean                     {"removed": n}
 //	POST /retry                     {"retried": n}
 //	GET  /setup/state               setup.SetupState
@@ -391,6 +393,10 @@ type (
 	idsReq struct {
 		IDs []string `json:"ids"`
 	}
+	missingAddReq struct {
+		ID   string `json:"id"`
+		Hash string `json:"hash"`
+	}
 	engineReq struct {
 		Engine string `json:"engine"`
 	}
@@ -496,6 +502,7 @@ func (s *Server) routes(mux *http.ServeMux, workCtx context.Context) {
 	handle(mux, "GET /missing", func(struct{}) (any, error) { return c.Missing() })
 	handle(mux, "POST /missing-clear", func(struct{}) (any, error) { return okResp, c.ClearMissing() })
 	handle(mux, "POST /missing-remove", func(in idsReq) (any, error) { return okResp, c.RemoveMissing(in.IDs...) })
+	handle(mux, "POST /missing-add", func(in missingAddReq) (any, error) { return c.AddMissing(in.ID, in.Hash) })
 	handle(mux, "POST /clean", func(struct{}) (any, error) {
 		n, err := c.Clean()
 		return map[string]int{"removed": n}, err

@@ -566,3 +566,21 @@ func TestTorrentCalls(t *testing.T) {
 		t.Fatalf("status = %+v, %v", st.Downloads, err)
 	}
 }
+
+// AddMissing reaches the host's /missing-add, and carries its error.
+func TestAddMissingCall(t *testing.T) {
+	isolate(t)
+	stop := serveHere(t)
+	defer stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := Dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.AddMissing(ctx, "https://letterboxd.com/u/list/muets//inconnu", "ia:x")
+	var e *Error
+	if !errors.As(err, &e) || !strings.Contains(e.Msg, "Non téléchargés") {
+		t.Fatalf("erreur = %#v", err)
+	}
+}

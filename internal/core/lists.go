@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/abroudoux/todown/internal/archive"
 	"github.com/abroudoux/todown/internal/config"
 	"github.com/abroudoux/todown/internal/engine"
 	"github.com/abroudoux/todown/internal/jobs"
@@ -59,14 +60,38 @@ func toSet(slugs []string) map[string]bool {
 	return set
 }
 
-// candidate is a list film found on YTS, ready to be downloaded.
+// candidate is a list film ready to be downloaded: a release t of movie on
+// YTS, or an item of Internet Archive that surely is the film.
 type candidate struct {
 	item  letterboxd.ListItem
 	film  letterboxd.Film
 	movie *yts.Movie
 	t     *yts.Torrent
 	name  string
+
+	archive     string // ArchivePrefix + item identifier ("": YTS)
+	archiveSize int64  // size of the item's videos
 }
+
+// size is what the candidate will take on the disk, raw and as a mkv.
+func (cd candidate) size() int64 {
+	if cd.archive != "" {
+		return cd.archiveSize
+	}
+	return cd.t.SizeBytes
+}
+
+// quality is shown when the candidate is started.
+func (cd candidate) quality() string {
+	if cd.archive != "" {
+		return "Internet Archive"
+	}
+	return cd.t.Quality
+}
+
+// archiveProposed is the reason of a list film found on Internet Archive by
+// its title only: the user checks it from « Non téléchargés ».
+const archiveProposed = "Trouvé sur Internet Archive, à vérifier"
 
 // found is what was found for one list film.
 type found struct {
@@ -74,6 +99,7 @@ type found struct {
 	name    string
 	present bool       // already downloaded or being downloaded
 	reason  string     // why it cannot be downloaded
+	archive string     // with reason: the Internet Archive item to check
 	cand    *candidate // ready to download
 }
 
@@ -95,14 +121,14 @@ func (c *Core) lookupAll(ctx context.Context, api *yts.Client, items []letterbox
 			if ctx.Err() != nil {
 				return // stopping: the caller drops the results
 			}
-			out[i] = c.lookupFilm(api, it, dir)
+			out[i] = c.lookupFilm(ctx, api, it, dir)
 		}()
 	}
 	wg.Wait()
 	return out
 }
 
-func (c *Core) lookupFilm(api *yts.Client, it letterboxd.ListItem, dir string) found {
+func (c *Core) lookupFilm(ctx context.Context, api *yts.Client, it letterboxd.ListItem, dir string) found {
 	l := found{item: it, name: it.Name}
 	film, err := letterboxd.Fetch(c.HTTP, it.URL())
 	if err != nil {
@@ -116,8 +142,7 @@ func (c *Core) lookupFilm(api *yts.Client, it letterboxd.ListItem, dir string) f
 	}
 	movie, err := api.Find(film.Title, film.Year, film.IMDbID)
 	if errors.Is(err, yts.ErrNotFound) {
-		l.reason = "pas sur YTS"
-		return l
+		return c.lookupArchive(ctx, l, film, "pas sur YTS")
 	}
 	if err != nil {
 		l.reason = firstLine(err)
@@ -134,10 +159,35 @@ func (c *Core) lookupFilm(api *yts.Client, it letterboxd.ListItem, dir string) f
 		return l
 	}
 	if cand.t, err = yts.Pick(movie.Torrents, "best"); err != nil {
-		l.reason = "aucun torrent sur YTS"
-		return l
+		return c.lookupArchive(ctx, l, film, "aucun torrent sur YTS")
 	}
 	l.cand = &cand
+	return l
+}
+
+// lookupArchive searches Internet Archive for a list film YTS has no
+// torrent of (at most archiveBudget): an item that surely is the film is
+// downloaded like the others, the best item found by its title only goes to
+// « Non téléchargés » to be checked. Nothing found: the film is missing for
+// reason.
+func (c *Core) lookupArchive(ctx context.Context, l found, film letterboxd.Film, reason string) found {
+	ctx, cancel := context.WithTimeout(ctx, archiveBudget)
+	defer cancel()
+	cds, err := archive.Find(ctx, c.HTTP, wantOf(film))
+	if err != nil {
+		c.logf("%s: recherche sur archive.org : %v", l.name, err)
+	}
+	for _, cd := range cds {
+		if cd.Sure {
+			l.cand = &candidate{item: l.item, film: film, name: l.name, archive: ArchivePrefix + cd.Item.ID, archiveSize: cd.Size}
+			return l
+		}
+	}
+	if len(cds) > 0 {
+		l.reason, l.archive = archiveProposed, ArchivePrefix+cds[0].Item.ID
+		return l
+	}
+	l.reason = reason
 	return l
 }
 
@@ -216,8 +266,9 @@ func (c *Core) ImportList(ctx context.Context, link, parent string, skip []strin
 	api := yts.New(c.HTTP)
 	var todo []candidate
 	var missing []lists.Missing
-	miss := func(it letterboxd.ListItem, name, reason string) {
-		missing = append(missing, lists.Missing{Slug: it.Slug, Name: name, List: lb.Name, URL: u, Reason: reason, When: time.Now()})
+	miss := func(it letterboxd.ListItem, name, reason, ia string) {
+		missing = append(missing, lists.Missing{Slug: it.Slug, Name: name, List: lb.Name, URL: u, Reason: reason, When: time.Now(),
+			Film: it.URL(), Dir: r.Dir, Archive: ia})
 		c.logf("  · %s: %s", name, reason)
 	}
 	looked := c.lookupAll(ctx, api, items, r.Dir)
@@ -230,7 +281,7 @@ func (c *Core) ImportList(ctx context.Context, link, parent string, skip []strin
 			r.Present++
 			c.logf("  = %s déjà là", res.name)
 		case res.reason != "":
-			miss(res.item, res.name, res.reason)
+			miss(res.item, res.name, res.reason, res.archive)
 		default:
 			todo = append(todo, *res.cand)
 		}
@@ -245,19 +296,26 @@ func (c *Core) ImportList(ctx context.Context, link, parent string, skip []strin
 		if err := ctx.Err(); err != nil {
 			return r, interrupted(err)
 		}
-		need := left + cand.t.SizeBytes + max(mkv, cand.t.SizeBytes)
+		size := cand.size()
+		need := left + size + max(mkv, size)
 		if free >= 0 && free-need < c.minFree {
-			miss(cand.item, cand.name, fmt.Sprintf("pas assez de place sur le disque de destination (%d Go libres)", free>>30))
+			miss(cand.item, cand.name, fmt.Sprintf("pas assez de place sur le disque de destination (%d Go libres)", free>>30), "")
 			continue
 		}
-		if _, err := c.Start(api, &cand.film, cand.movie, cand.t, r.Dir); err != nil {
-			miss(cand.item, cand.name, firstLine(err))
+		var err error
+		if id, ok := strings.CutPrefix(cand.archive, ArchivePrefix); ok {
+			_, err = c.startArchive(cand.film, id, r.Dir)
+		} else {
+			_, err = c.Start(api, &cand.film, cand.movie, cand.t, r.Dir)
+		}
+		if err != nil {
+			miss(cand.item, cand.name, firstLine(err), "")
 			continue
 		}
-		left += cand.t.SizeBytes
-		mkv = max(mkv, cand.t.SizeBytes)
+		left += size
+		mkv = max(mkv, size)
 		r.Started++
-		c.logf("  ▶ %s · %s", cand.name, cand.t.Quality)
+		c.logf("  ▶ %s · %s", cand.name, cand.quality())
 	}
 	r.Missing = len(missing)
 
@@ -316,6 +374,38 @@ func (c *Core) RemoveMissing(ids ...string) error {
 		s.Missing = kept
 		return nil
 	})
+}
+
+// AddMissing downloads a film of « Non téléchargés » (id: the list link +
+// "/" + its slug) with the version hash, into its list folder, and forgets
+// it. A failure keeps it there.
+func (c *Core) AddMissing(id, hash string) (APIJob, error) {
+	s, err := lists.Load()
+	if err != nil {
+		return APIJob{}, err
+	}
+	var m *lists.Missing
+	for i := range s.Missing {
+		if s.Missing[i].URL+"/"+s.Missing[i].Slug == id {
+			m = &s.Missing[i]
+			break
+		}
+	}
+	if m == nil {
+		return APIJob{}, errors.New("ce film n'est plus dans « Non téléchargés »")
+	}
+	film := m.Film
+	if film == "" { // recorded before the link was kept
+		film = letterboxd.ListItem{Slug: m.Slug}.URL()
+	}
+	j, err := c.AddTo(film, hash, m.Dir)
+	if err != nil {
+		return APIJob{}, err
+	}
+	if err := c.RemoveMissing(id); err != nil {
+		c.logf("%s: retrait de « Non téléchargés » : %v", m.Name, err)
+	}
+	return j, nil
 }
 
 // ClearMissing forgets every film not downloaded.
