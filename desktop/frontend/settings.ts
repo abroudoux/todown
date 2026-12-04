@@ -28,6 +28,8 @@ function setText(id: string, text: string) {
 
 let view: SettingsView | null = null;
 let reinstalling = false;
+// « Modifier » next to a saved password: the field is open for a new one.
+let changingPass = false;
 
 async function refresh() {
   try {
@@ -67,10 +69,7 @@ function render() {
   const key = $<HTMLInputElement>("account-apikey");
   key.placeholder = v.has_api_key ? MASK : "Sans clé, pas de sous-titres";
   key.title = v.has_api_key ? "Déjà enregistrée : laisse vide pour la garder" : "";
-  const pass = $<HTMLInputElement>("account-pass");
-  const saved = v.account_state === "configured" && v.account_user !== "";
-  pass.placeholder = saved ? MASK : "";
-  pass.title = saved ? "Déjà enregistré : laisse vide pour le garder" : "";
+  passField();
   $("account-hint").textContent = v.account_hint;
   const user = $<HTMLInputElement>("account-user");
   if (document.activeElement !== user && user.value === "") user.value = v.account_user;
@@ -163,6 +162,33 @@ $("films-dir-choose").addEventListener("click", async () => {
   await refresh();
 });
 
+// passField shows a saved password masked and locked (nothing to type,
+// select or copy) while the identifiant is the saved one; « Modifier » or
+// another identifiant opens it.
+function passField() {
+  const v = view;
+  if (!v) return;
+  const pass = $<HTMLInputElement>("account-pass");
+  const user = $<HTMLInputElement>("account-user");
+  const saved = v.account_state === "configured" && v.account_user !== "" && user.value.trim() === v.account_user;
+  const locked = saved && !changingPass;
+  if (locked) pass.value = "";
+  pass.disabled = locked;
+  pass.placeholder = locked ? "••••••••••••" : "";
+  pass.title = locked ? "Mot de passe enregistré" : "";
+  $("account-pass-change").hidden = !locked;
+}
+$("account-user").addEventListener("input", passField);
+$("account-pass-change").addEventListener("click", (e) => {
+  e.preventDefault();
+  changingPass = true;
+  passField();
+  $<HTMLInputElement>("account-pass").focus();
+});
+for (const ev of ["copy", "cut", "dragstart"]) {
+  $("account-pass").addEventListener(ev, (e) => e.preventDefault());
+}
+
 $("account-signup").addEventListener("click", (e) => {
   e.preventDefault();
   Browser.OpenURL(SIGNUP_URL);
@@ -183,6 +209,7 @@ $("account-form").addEventListener("submit", async (e) => {
     const key = $<HTMLInputElement>("account-apikey");
     await Setup.SetOpenSubtitles(view?.ask_api_key ? key.value : "", $<HTMLInputElement>("account-user").value, pass.value);
     key.value = "";
+    changingPass = false;
     setText("account-ok", view?.saved_text ?? "");
   } catch (err) {
     setText("account-error", message(err));

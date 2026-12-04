@@ -583,3 +583,7 @@ summary { color: var(--muted); font-weight: 500; }
 .command[hidden] { display: none; }
 .command code { flex: 1; font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
+
+#account-pass { user-select: none; -webkit-user-select: none; }
+#account-pass:disabled { opacity: 0.6; cursor: default; }
+#account-pass-change { font-weight: 400; margin-left: 6px; }
