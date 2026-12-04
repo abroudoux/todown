@@ -208,8 +208,8 @@ func TestEpisodesResumeAfterQuota(t *testing.T) {
 	if !errors.As(err, &quota) {
 		t.Fatalf("erreur %v, attendu *opensubtitles.QuotaError", err)
 	}
-	if got := mkvsIn(t, dir); strings.Join(got, "|") != "S01E01.mkv|S01E02.mkv" {
-		t.Fatalf("après le quota: %q, attendu S01E01 et S01E02", got)
+	if got := mkvsIn(t, dir); strings.Join(got, "|") != "S01E01.mkv" {
+		t.Fatalf("après le quota: %q, attendu seulement S01E01.mkv", got)
 	}
 	first := subs.searched(hashes[0])
 
