@@ -57,8 +57,24 @@ func (c *Core) Resolve(link string) (APIResolved, error) {
 
 func (c *Core) resolveFilm(link string) (APIFilm, error) {
 	film, movie, _, err := c.lookup(link)
-	if err != nil {
+	if err != nil && (film == nil || !errors.Is(err, yts.ErrNotFound)) {
 		return APIFilm{}, err
+	}
+	if movie == nil || len(movie.Torrents) == 0 {
+		// YTS has nothing: Internet Archive may have it.
+		if vs := c.archiveVersions(*film); len(vs) > 0 {
+			f := APIFilm{Title: film.Title, Year: film.Year, IMDbID: film.IMDbID, Cover: film.Poster, Torrents: vs}
+			for _, v := range vs {
+				if v.Sure {
+					f.Default = v.Hash
+					break
+				}
+			}
+			return f, nil
+		}
+		if err != nil {
+			return APIFilm{}, err
+		}
 	}
 	// The Letterboxd poster first: YTS images are on a domain French ISPs block.
 	cover := film.Poster
@@ -75,7 +91,7 @@ func (c *Core) resolveFilm(link string) (APIFilm, error) {
 	for _, t := range movie.Torrents {
 		f.Torrents = append(f.Torrents, APITorrent{
 			Hash: strings.ToLower(t.Hash), Quality: t.Quality, Type: t.Type, Codec: t.Codec,
-			Size: t.Size, Seeds: t.Seeds, Peers: t.Peers,
+			Size: t.Size, Seeds: t.Seeds, Peers: t.Peers, Origin: "yts",
 		})
 	}
 	return f, nil
@@ -86,6 +102,13 @@ func (c *Core) Add(link, hash string) (APIJob, error) { return c.AddTo(link, has
 
 // AddTo is Add into outDir ("" = the films folder).
 func (c *Core) AddTo(link, hash, outDir string) (APIJob, error) {
+	if id, ok := strings.CutPrefix(hash, ArchivePrefix); ok {
+		film, err := letterboxd.Fetch(c.HTTP, strings.TrimSpace(link))
+		if err != nil {
+			return APIJob{}, err
+		}
+		return c.startArchive(film, id, outDir)
+	}
 	film, movie, api, err := c.lookup(link)
 	if err != nil {
 		return APIJob{}, err
