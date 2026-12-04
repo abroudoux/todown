@@ -59,7 +59,7 @@ func TestSettingsShowsState(t *testing.T) {
 	if v.FilmsDir != "/home/films" || v.FilmsDirShown != "~/films" || v.FilmsDirError != "" {
 		t.Fatalf("dossier: %+v", v)
 	}
-	if v.Account != "Compte : marie" || v.Storage != "keyring" || !strings.Contains(v.StorageLabel, "trousseau") || !v.CanDeleteAccount || !v.CanEditAccount {
+	if v.Account != "Connecté : marie" || v.Storage != "keyring" || !strings.Contains(v.StorageLabel, "trousseau") || !v.CanDeleteAccount || !v.CanEditAccount {
 		t.Fatalf("compte: %q %q %q %v", v.Account, v.Storage, v.StorageLabel, v.CanDeleteAccount)
 	}
 	if len(v.Tools) != 2 || v.Tools[0].Label != "installé ✓" || v.Tools[0].Detail != "7.1 · /opt/homebrew/bin/ffmpeg" {

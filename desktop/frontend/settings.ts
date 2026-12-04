@@ -28,8 +28,6 @@ function setText(id: string, text: string) {
 
 let view: SettingsView | null = null;
 let reinstalling = false;
-// « Modifier » next to a saved password: the field is open for a new one.
-let changingPass = false;
 
 async function refresh() {
   try {
@@ -52,27 +50,25 @@ function render() {
   setText("films-dir-error", v.films_dir_error);
   $("films-dir-hint").textContent = v.films_dir_hint;
 
+  // Signed in: only who is connected (and « Supprimer le compte »); the
+  // key and account fields are for signing in.
+  const signedIn = v.account_state === "configured" && v.account_user !== "";
   $("account").textContent = v.account;
   $("account-storage").textContent = v.storage_label;
+  $("account-storage").hidden = signedIn;
   $("account-delete").hidden = !v.can_delete_account;
-  $("apikey-line").hidden = !v.can_clear_api_key;
-  $("apikey-hint").hidden = !v.can_clear_api_key;
+  // A personal key over the app's own one (older todown) can still be cleared.
+  const clearable = v.can_clear_api_key && !v.ask_api_key;
+  $("apikey-line").hidden = !clearable;
+  $("apikey-hint").hidden = !clearable;
   $("apikey").textContent = v.api_key_label;
   $("apikey-hint").textContent = v.api_key_hint;
   $("apikey-clear").textContent = v.clear_api_key_text;
-  $("account-form").hidden = !v.can_edit_account;
+  $("account-form").hidden = !v.can_edit_account || signedIn;
+  $("account-hint").hidden = signedIn;
   $("account-apikey-label").hidden = !v.ask_api_key;
-  // Signed in: no more « Créer un compte » / « Créer une clé API ».
-  const signedIn = v.account_state === "configured" && v.account_user !== "";
-  $("account-signup").hidden = signedIn;
-  $("account-apikey-link").hidden = !v.ask_api_key || signedIn;
-  // Saved secrets are never sent back to the page: shown masked, an empty
-  // field keeps them.
-  const MASK = "••••••••••••";
-  const key = $<HTMLInputElement>("account-apikey");
-  key.placeholder = v.has_api_key ? MASK : "Sans clé, pas de sous-titres";
-  key.title = v.has_api_key ? "Déjà enregistrée : laisse vide pour la garder" : "";
-  passField();
+  $("account-apikey-link").hidden = !v.ask_api_key;
+  $<HTMLInputElement>("account-apikey").placeholder = "Sans clé, pas de sous-titres";
   $("account-hint").textContent = v.account_hint;
   const user = $<HTMLInputElement>("account-user");
   if (document.activeElement !== user && user.value === "") user.value = v.account_user;
@@ -165,33 +161,6 @@ $("films-dir-choose").addEventListener("click", async () => {
   await refresh();
 });
 
-// passField shows a saved password masked and locked (nothing to type,
-// select or copy) while the identifiant is the saved one; « Modifier » or
-// another identifiant opens it.
-function passField() {
-  const v = view;
-  if (!v) return;
-  const pass = $<HTMLInputElement>("account-pass");
-  const user = $<HTMLInputElement>("account-user");
-  const saved = v.account_state === "configured" && v.account_user !== "" && user.value.trim() === v.account_user;
-  const locked = saved && !changingPass;
-  if (locked) pass.value = "";
-  pass.disabled = locked;
-  pass.placeholder = locked ? "••••••••••••" : "";
-  pass.title = locked ? "Mot de passe enregistré" : "";
-  $("account-pass-change").hidden = !locked;
-}
-$("account-user").addEventListener("input", passField);
-$("account-pass-change").addEventListener("click", (e) => {
-  e.preventDefault();
-  changingPass = true;
-  passField();
-  $<HTMLInputElement>("account-pass").focus();
-});
-for (const ev of ["copy", "cut", "dragstart"]) {
-  $("account-pass").addEventListener(ev, (e) => e.preventDefault());
-}
-
 $("account-signup").addEventListener("click", (e) => {
   e.preventDefault();
   Browser.OpenURL(SIGNUP_URL);
@@ -212,7 +181,6 @@ $("account-form").addEventListener("submit", async (e) => {
     const key = $<HTMLInputElement>("account-apikey");
     await Setup.SetOpenSubtitles(view?.ask_api_key ? key.value : "", $<HTMLInputElement>("account-user").value, pass.value);
     key.value = "";
-    changingPass = false;
     setText("account-ok", view?.saved_text ?? "");
   } catch (err) {
     setText("account-error", message(err));

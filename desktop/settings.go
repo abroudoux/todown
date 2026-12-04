@@ -39,7 +39,7 @@ type SettingsView struct {
 
 	// OpenSubtitles account.
 	AccountState     string `json:"account_state"` // configured, skipped or missing
-	Account          string `json:"account"`       // « Compte : marie » or « Aucun compte »
+	Account          string `json:"account"`       // « Connecté : marie » or « Aucun compte »
 	AccountUser      string `json:"account_user"`
 	AccountHint      string `json:"account_hint"`
 	Storage          string `json:"storage"` // keyring, file or env
@@ -148,7 +148,7 @@ func (s *Setup) settingsView(st setup.SetupState) SettingsView {
 
 	configured := st.OpenSubtitles == setup.OpenSubtitlesConfigured
 	if configured && st.OpenSubtitlesUser != "" {
-		v.Account = "Compte : " + st.OpenSubtitlesUser
+		v.Account = "Connecté : " + st.OpenSubtitlesUser
 	} else {
 		v.Account = "Aucun compte"
 	}
