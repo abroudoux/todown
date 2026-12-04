@@ -383,3 +383,24 @@ func TestReAddAppliesWanted(t *testing.T) {
 		t.Fatalf("job = %+v", j)
 	}
 }
+
+// A film that fails during the host's re-add must not leave its saved
+// .torrent in the state folder.
+func TestReAddFailureDropsSavedTorrent(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	fe.wantedErr = errors.New("fichiers inconnus")
+	host, _, _ := newTest(t, fe)
+	saved, err := saveTorrent("aaaa", []byte("d4:infoe"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.Add(jobs.Job{Hash: "aaaa", Title: "Faces", Source: saved, DownloadDir: t.TempDir(), Wanted: []int{0}})
+	host.step(context.Background())
+	if j := job(t, "aaaa"); j.State != jobs.Failed {
+		t.Fatalf("job = %+v", j)
+	}
+	if _, err := os.Stat(saved); !os.IsNotExist(err) {
+		t.Fatalf(".torrent gardé après l'échec: %v", err)
+	}
+}

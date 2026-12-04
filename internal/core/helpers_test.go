@@ -95,6 +95,7 @@ type fakeEngine struct {
 	unreachable bool
 	files       map[string][]engine.File // returned by Files
 	wanted      map[string][]int         // last SetWanted per hash (nil = all)
+	wantedErr   error                    // returned by SetWanted
 }
 
 func newFakeEngine() *fakeEngine {
@@ -228,6 +229,9 @@ func (f *fakeEngine) SetWanted(hash string, wanted []int) error {
 	defer f.mu.Unlock()
 	if err := f.err(); err != nil {
 		return err
+	}
+	if f.wantedErr != nil {
+		return f.wantedErr
 	}
 	if f.wanted == nil {
 		f.wanted = map[string][]int{}

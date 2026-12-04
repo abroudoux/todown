@@ -151,12 +151,14 @@ func (c *Core) reconcile(hash string, getErr error) bool {
 		if unreachable(err) {
 			return true
 		}
+		dropSource(j)
 		c.fail(j, err)
 		return false
 	}
 	if len(j.Wanted) > 0 {
 		if err := c.eng.SetWanted(hash, j.Wanted); err != nil {
 			_ = c.eng.Remove(hash, true) // do not download the unwanted files
+			dropSource(j)
 			c.fail(j, err)
 			return false
 		}
