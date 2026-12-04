@@ -44,6 +44,9 @@ type Job struct {
 	// Videos: paths inside the torrent of the videos to convert, one .mkv
 	// each (episodes); empty for a single film.
 	Videos []string `json:"videos,omitempty"`
+	// Wanted: indexes of the torrent files to download, applied each time
+	// the host adds the torrent to its engine; empty = all of them.
+	Wanted []int `json:"wanted,omitempty"`
 
 	// What the host needs to (re)add the torrent to its engine: a magnet
 	// link or the path of a saved .torrent file, and the folder of the raw

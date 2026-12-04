@@ -363,7 +363,7 @@ func TestStartTorrentWantsVideosAndQueues(t *testing.T) {
 	got := jobOf(h)
 	want := jobs.Job{Hash: h, Title: "Fanny and Alexander", Year: 1982, IMDbID: "tt0083922", OutDir: out,
 		DownloadDir: downloadsDir(""), InEngine: true, Size: (1188 + 886) * mb, State: jobs.Pending,
-		Videos: []string{"Fanny Episode 1.mp4", "Fanny Episode 2.mp4"}}
+		Videos: []string{"Fanny Episode 1.mp4", "Fanny Episode 2.mp4"}, Wanted: []int{0, 1}}
 	got.Added, got.Updated, got.Source = time.Time{}, time.Time{}, ""
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("job = %+v\nwant %+v", got, want)

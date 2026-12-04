@@ -67,15 +67,27 @@ func filmName(title string, year int, length time.Duration) string {
 // errors: the MKV is still made. A *opensubtitles.QuotaError stops it
 // before the remux: the film is made once the quota resets.
 //
-// With f.Videos it makes one .mkv per video instead (see finishEpisodes) and
-// returns their folder.
+// With one entry in f.Videos, that video is the film. With several it makes
+// one .mkv per video instead (see finishEpisodes) and returns their folder.
 func (c *Core) Finish(ctx context.Context, f Film) (string, error) {
-	if len(f.Videos) > 0 {
+	if len(f.Videos) > 1 {
 		return c.finishEpisodes(ctx, f)
 	}
-	video, err := media.FindVideo(f.Source)
-	if err != nil {
-		return "", err
+	var video string
+	if len(f.Videos) == 1 {
+		// The torrent holds several files: the chosen video is the film.
+		video = filepath.Join(f.Source, f.Videos[0])
+		if st, err := os.Stat(f.Source); err == nil && !st.IsDir() {
+			video = f.Source
+		}
+		if _, err := os.Stat(video); err != nil {
+			return "", fmt.Errorf("vidéo introuvable : %s", f.Videos[0])
+		}
+	} else {
+		var err error
+		if video, err = media.FindVideo(f.Source); err != nil {
+			return "", err
+		}
 	}
 
 	// The mkv goes straight into the chosen folder, no sub-folder per film.
