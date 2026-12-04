@@ -60,7 +60,17 @@ function render() {
   $("apikey-clear").textContent = v.clear_api_key_text;
   $("account-form").hidden = !v.can_edit_account;
   $("account-apikey-label").hidden = !v.ask_api_key;
-  $<HTMLInputElement>("account-apikey").placeholder = v.has_api_key ? "Déjà enregistrée : laisse vide pour la garder" : "Sans clé, pas de sous-titres";
+  $("account-apikey-link").hidden = !v.ask_api_key;
+  // Saved secrets are never sent back to the page: shown masked, an empty
+  // field keeps them.
+  const MASK = "••••••••••••";
+  const key = $<HTMLInputElement>("account-apikey");
+  key.placeholder = v.has_api_key ? MASK : "Sans clé, pas de sous-titres";
+  key.title = v.has_api_key ? "Déjà enregistrée : laisse vide pour la garder" : "";
+  const pass = $<HTMLInputElement>("account-pass");
+  const saved = v.account_state === "configured" && v.account_user !== "";
+  pass.placeholder = saved ? MASK : "";
+  pass.title = saved ? "Déjà enregistré : laisse vide pour le garder" : "";
   $("account-hint").textContent = v.account_hint;
   const user = $<HTMLInputElement>("account-user");
   if (document.activeElement !== user && user.value === "") user.value = v.account_user;

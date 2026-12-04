@@ -124,6 +124,25 @@ func TestSetupOpenSubtitlesNeedsBoth(t *testing.T) {
 	}
 }
 
+func TestSetupOpenSubtitlesKeepsStoredPassword(t *testing.T) {
+	isolate(t)
+	fakeLogin(t, http.StatusOK)
+	if err := SetOpenSubtitles("", "moi", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	// Settings: the password field stays empty (shown masked).
+	if err := SetOpenSubtitles("", "moi", ""); err != nil {
+		t.Fatalf("mot de passe enregistré non repris : %v", err)
+	}
+	if u, p, _ := secrets.OpenSubtitles(); u != "moi" || p != "secret" {
+		t.Fatalf("compte = %q %q", u, p)
+	}
+	// Another account needs its own password.
+	if err := SetOpenSubtitles("", "autre", ""); err == nil {
+		t.Fatal("autre identifiant accepté sans mot de passe")
+	}
+}
+
 func TestClearOpenSubtitles(t *testing.T) {
 	isolate(t)
 	fakeLogin(t, http.StatusOK)

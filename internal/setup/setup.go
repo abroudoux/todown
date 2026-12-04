@@ -193,8 +193,15 @@ func SetFilmsDir(dir string) error { return config.SetFilmsDir(dir) }
 // SetOpenSubtitles checks the account with OpenSubtitles (/login) and only
 // then stores it in the keyring (or the fallback file). key is the user's
 // own API key: "" keeps the one already available (stored or the app's).
+// pass "" keeps the stored password when user is the stored account (the
+// settings show it masked, never filled in).
 func SetOpenSubtitles(key, user, pass string) error {
 	key, user, pass = strings.TrimSpace(key), strings.TrimSpace(user), strings.TrimSpace(pass)
+	if pass == "" && user != "" {
+		if u, p, err := secrets.OpenSubtitles(); err == nil && u == user {
+			pass = p
+		}
+	}
 	if key == "" && !opensubtitles.HasAPIKey() {
 		return errors.New("clé API requise : crée-la sur " + opensubtitles.ConsumersURL)
 	}
