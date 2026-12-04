@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"github.com/charmbracelet/huh"
@@ -184,10 +185,10 @@ func download(ctx context.Context, hc *http.Client, api *yts.Client, link string
 		if aerr != nil {
 			return aerr
 		}
-		fmt.Println(okStyle.Render(msg[:len("✓")]) + msg[len("✓"):])
+		fmt.Println(okStyle.Render("✓") + " " + msg)
 		hash = ia
 		if o.noStart {
-			fmt.Printf("  %s\n", dimStyle.Render(archive.TorrentURL(ia[len(core.ArchivePrefix):])))
+			fmt.Printf("  %s\n", dimStyle.Render(archive.TorrentURL(strings.TrimPrefix(ia, core.ArchivePrefix))))
 			return nil
 		}
 	} else if err != nil {

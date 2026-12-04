@@ -17,7 +17,7 @@ import (
 const archiveBudget = 15 * time.Second
 
 // archiveFind looks film up on Internet Archive and picks what to download:
-// the item hash ("ia:<id>") and the line to print.
+// the item hash ("ia:<id>") and the text to print after the ✓ mark.
 func archiveFind(ctx context.Context, hc *http.Client, film letterboxd.Film) (string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, archiveBudget)
 	defer cancel()
@@ -25,7 +25,7 @@ func archiveFind(ctx context.Context, hc *http.Client, film letterboxd.Film) (st
 		Title: film.Title, OriginalTitle: film.OriginalTitle, Year: film.Year, Runtime: film.Runtime,
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("%w (Internet Archive: %v)", yts.ErrNotFound, err)
+		return "", "", fmt.Errorf("%w (recherche Internet Archive impossible)", yts.ErrNotFound)
 	}
 	return archiveChoice(cands)
 }
@@ -42,7 +42,7 @@ func archiveChoice(cands []archive.Candidate) (hash string, msg string, err erro
 		return "", "", errors.New("trouvé sur Internet Archive, à vérifier dans l'app : " + archive.PageURL(c.Item.ID))
 	}
 	return core.ArchivePrefix + c.Item.ID,
-		fmt.Sprintf("✓ Internet Archive %dp (%s)", c.Height, humanSize(c.Size)), nil
+		fmt.Sprintf("Internet Archive %dp (%s)", c.Height, humanSize(c.Size)), nil
 }
 
 // humanSize writes n bytes like YTS sizes: "1.40 GB", "850.00 MB".
