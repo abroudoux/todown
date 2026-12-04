@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/abroudoux/todown/internal/media"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/abroudoux/todown/internal/media"
 	"github.com/abroudoux/todown/internal/opensubtitles"
 	"github.com/abroudoux/todown/internal/secrets"
 )
@@ -319,5 +319,12 @@ func TestFinishUsesTheChosenVideo(t *testing.T) {
 	}
 	if mk := mkvsIn(t, out); len(mk) != 1 {
 		t.Fatalf(".mkv dans %s : %q", out, mk)
+	}
+	// film.mp4 lasts 2 s, big.mkv (the biggest file) 3 s: the output must
+	// come from the chosen clip.
+	chosen, other := media.Duration(filepath.Join(src, "film.mp4")), media.Duration(filepath.Join(src, "big.mkv"))
+	d := media.Duration(got)
+	if diff := d - chosen; diff < -300*time.Millisecond || diff > 300*time.Millisecond || other-chosen < time.Second {
+		t.Fatalf("durée de sortie %v, attendue celle de film.mp4 (%v), pas de big.mkv (%v)", d, chosen, other)
 	}
 }
