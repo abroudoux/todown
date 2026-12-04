@@ -139,14 +139,23 @@ func get(ctx context.Context, hc *http.Client, url string) (*http.Response, erro
 }
 
 // CleanOld removes what a previous update left behind: todown.exe.old on
-// Windows, .todown-old.app next to the bundle on macOS.
-func CleanOld(exe string) {
+// Windows, .todown-old.app next to the bundle on macOS. It reports whether
+// nothing is left: on Windows the old exe cannot go while the old host
+// still runs it, so the caller tries again.
+func CleanOld(exe string) bool {
+	var old string
 	switch goos {
 	case "windows":
-		_ = os.Remove(exe + ".old")
+		old = exe + ".old"
+		_ = os.Remove(old)
 	case "darwin":
-		_ = os.RemoveAll(filepath.Join(filepath.Dir(Target(exe)), ".todown-old.app"))
+		old = filepath.Join(filepath.Dir(Target(exe)), ".todown-old.app")
+		_ = os.RemoveAll(old)
+	default:
+		return true
 	}
+	_, err := os.Lstat(old)
+	return os.IsNotExist(err)
 }
 
 // writable checks that dir accepts new files, wrapping ErrNotWritable.
@@ -211,10 +220,10 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	return os.Chmod(dst, mode) // OpenFile's mode is filtered by umask
 }
 
-// waitThen is the sh script that waits for process $1 to exit before running
-// the command that follows it, so the new version does not meet the old
-// one's single-instance lock.
-const waitThen = `while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec `
+// waitThen is the sh script that waits for process $1 to exit (20 s at
+// most, then kills it) before running the command that follows it, so the
+// new version does not meet the old one's single-instance lock.
+const waitThen = `i=0; while kill -0 "$1" 2>/dev/null; do i=$((i+1)); [ "$i" -ge 100 ] && kill -9 "$1" 2>/dev/null; sleep 0.2; done; exec `
 
 // startRelaunch starts the waiter that launches target once this process has
 // exited, without waiting for it.

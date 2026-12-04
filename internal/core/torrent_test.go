@@ -377,6 +377,9 @@ func TestStartTorrentWantsVideosAndQueues(t *testing.T) {
 	if _, err := c.TorrentPreview(h); err == nil {
 		t.Fatal("la session doit être oubliée")
 	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("le .torrent ouvert doit être supprimé une fois le téléchargement lancé")
+	}
 	// Now a download like any other.
 	if st, _ := c.Status(); len(st.Downloads) != 1 || st.Downloads[0].Job == nil {
 		t.Fatalf("status = %+v", st.Downloads)
@@ -490,6 +493,9 @@ func TestCancelTorrentRemovesEverything(t *testing.T) {
 	}
 	if _, err := c.TorrentPreview(h); err == nil {
 		t.Fatal("session non oubliée")
+	}
+	if _, err := os.Stat(p); err != nil {
+		t.Fatal("Annuler garde le .torrent de l'utilisateur")
 	}
 	if l, _ := jobs.List(); len(l) != 0 {
 		t.Fatalf("jobs = %+v", l)

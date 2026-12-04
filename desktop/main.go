@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -74,8 +75,13 @@ func main() {
 	// instance or as an Apple event (macOS).
 	links := &linkInbox{}
 	if exe, err := os.Executable(); err == nil {
-		// What a previous update left behind (the old app, the old exe).
-		update.CleanOld(exe)
+		// What a previous update left behind (the old app, the old exe):
+		// the old exe goes once the old host, which runs it, is stopped.
+		go func() {
+			for i := 0; i < 60 && !update.CleanOld(exe); i++ {
+				time.Sleep(2 * time.Second)
+			}
+		}()
 		go func() {
 			if err := deeplink.Register(exe); err != nil {
 				log.Printf("liens todown:// non déclarés : %v", err)
@@ -91,7 +97,15 @@ func main() {
 				application.InvokeAsync(showMainWindow)
 			}
 		},
-		func() { app.Quit() },
+		func() {
+			// The new version starts once this process is gone: never
+			// linger after an update.
+			go func() {
+				time.Sleep(5 * time.Second)
+				os.Exit(0)
+			}()
+			app.Quit()
+		},
 	)
 	host := &sharedHost{before: mig.wait}
 	pickDir := func(title, start string) (string, error) {

@@ -19,11 +19,17 @@ func Install(downloaded, exe string) (func() error, error) {
 	return installFile(downloaded, exe)
 }
 
-// relaunchCmd is a hidden, detached PowerShell that waits for pid to exit,
-// then starts exe.
+// relaunchCmd is a hidden, detached PowerShell that waits for pid to exit
+// (20 s at most, then stops it), starts exe, then removes exe.old once
+// nothing runs it any more (the old host is stopped by the new app).
 func relaunchCmd(pid int, exe string) *exec.Cmd {
-	quoted := "'" + strings.ReplaceAll(exe, "'", "''") + "'"
-	script := fmt.Sprintf("Wait-Process -Id %d -ErrorAction SilentlyContinue; Start-Process -FilePath %s", pid, quoted)
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+	script := fmt.Sprintf("Wait-Process -Id %[1]d -Timeout 20 -ErrorAction SilentlyContinue; "+
+		"Stop-Process -Id %[1]d -Force -ErrorAction SilentlyContinue; "+
+		"Start-Process -FilePath %[2]s; "+
+		"for ($i = 0; $i -lt 60 -and (Test-Path -LiteralPath %[3]s); $i++) { "+
+		"Start-Sleep -Seconds 2; Remove-Item -LiteralPath %[3]s -Force -ErrorAction SilentlyContinue }",
+		pid, q(exe), q(exe+".old"))
 	cmd := proc.Hide(exec.Command("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script))
 	cmd.SysProcAttr.CreationFlags |= detachedProcess | syscall.CREATE_NEW_PROCESS_GROUP
 	return cmd

@@ -37,6 +37,7 @@ var ErrNoSession = errors.New("ce torrent n'est plus en cours d'analyse : rouvre
 // has no job, and Status hides it.
 type torrentSession struct {
 	info   torrentfile.Info
+	source string // the .torrent opened by the user, removed once started
 	isDir  bool   // multi-file torrent: its files are in <dir>/<Name>/
 	dir    string // download folder of the analysis
 	videos []torrentfile.File
@@ -82,7 +83,7 @@ func (c *Core) OpenTorrent(ctx context.Context, p string) (APITorrentPreview, er
 		return APITorrentPreview{}, fmt.Errorf("%s est déjà dans la liste des téléchargements", j.Name())
 	}
 
-	s := &torrentSession{info: info, isDir: isDirTorrent(info.Data), dir: downloadsDir(""), videos: videos}
+	s := &torrentSession{info: info, source: p, isDir: isDirTorrent(info.Data), dir: downloadsDir(""), videos: videos}
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return APITorrentPreview{}, err
 	}
@@ -420,6 +421,12 @@ func (c *Core) StartTorrent(hash, outDir, letterboxdLink string) (APIJob, error)
 	dropSource(j) // the engine has it
 	started = true
 	c.forgetSession(hash)
+	// The user's .torrent is no longer needed: todown keeps what it needs.
+	if s.source != "" && strings.EqualFold(filepath.Ext(s.source), ".torrent") {
+		if err := os.Remove(s.source); err != nil && !os.IsNotExist(err) {
+			c.logf("%s: .torrent non supprimé : %v", j.Name(), err)
+		}
+	}
 	c.logf("%s: téléchargement lancé depuis un .torrent", j.Name())
 	c.wake()
 	return APIJob{Hash: j.Hash, Name: j.Name(), State: "pending"}, nil
