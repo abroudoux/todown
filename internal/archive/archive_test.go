@@ -88,6 +88,7 @@ type fakeItem struct {
 	height          int
 	length          float64
 	broken          bool
+	onlyFor         string // returned by the search only when its query contains this
 }
 
 func fakeArchive(t *testing.T, items []fakeItem, query *string, ua *string) {
@@ -101,6 +102,9 @@ func fakeArchive(t *testing.T, items []fakeItem, query *string, ua *string) {
 		mu.Unlock()
 		var docs []string
 		for _, it := range items {
+			if it.onlyFor != "" && !strings.Contains(*query, it.onlyFor) {
+				continue
+			}
 			docs = append(docs, fmt.Sprintf(`{"identifier":%q,"title":%q,"year":%s,"downloads":%d}`, it.id, it.title, it.year, it.downloads))
 		}
 		fmt.Fprintf(w, `{"response":{"docs":[%s]}}`, strings.Join(docs, ","))
@@ -298,5 +302,26 @@ func TestHumanSize(t *testing.T) {
 		if got := HumanSize(n); got != want {
 			t.Errorf("HumanSize(%d) = %q, attendu %q", n, got, want)
 		}
+	}
+}
+
+func TestFindSureBeatsTallerUnsure(t *testing.T) {
+	items := []fakeItem{
+		{id: "u1", title: "X (remake)", year: "1922", downloads: 9, height: 1080, length: 100},
+		{id: "u2", title: "X (remake)", year: "1922", downloads: 8, height: 1080, length: 100},
+		{id: "u3", title: "X (remake)", year: "1922", downloads: 7, height: 720, length: 100},
+		{id: "sure", title: "X", year: "1922", downloads: 1, height: 480, length: 6000},
+	}
+	got := find(t, items, Want{Title: "X", Year: 1922, Runtime: 100})
+	if len(got) != MaxCandidates || got[0].Item.ID != "sure" || !got[0].Sure {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestFindSearchesOriginalTitleWhenNothingFound(t *testing.T) {
+	items := []fakeItem{{id: "fa", title: "Fanny och Alexander", year: "1982", downloads: 3, height: 720, length: 18000, onlyFor: "fanny och alexander"}}
+	got := find(t, items, Want{Title: "Fanny et Alexandre", OriginalTitle: "Fanny och Alexander", Year: 1982, Runtime: 300})
+	if len(got) != 1 || got[0].Item.ID != "fa" || !got[0].Sure {
+		t.Fatalf("got %+v", got)
 	}
 }

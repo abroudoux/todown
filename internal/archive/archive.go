@@ -363,14 +363,46 @@ func candidate(it Item, w Want) (Candidate, bool) {
 }
 
 // Find searches archive.org for w and returns at most MaxCandidates items with
-// a usable video, best first (tallest, then most downloaded). Items whose
+// a usable video, best first (sure ones, then tallest, then most downloaded). Items whose
 // metadata cannot be read are skipped; when ctx ends, what was found so far is
 // returned. An error means the search itself failed.
 func Find(ctx context.Context, hc *http.Client, w Want) ([]Candidate, error) {
 	if CleanTitle(w.Title) == "" || w.Year == 0 {
 		return nil, nil
 	}
-	hits, err := search(ctx, hc, w)
+	out, err := collect(ctx, hc, w, w.Title)
+	if err != nil {
+		return nil, err
+	}
+	// Nothing under the Letterboxd title: one more search on the original
+	// title, when it differs.
+	if len(out) == 0 && w.OriginalTitle != "" && ctx.Err() == nil &&
+		CleanTitle(w.OriginalTitle) != CleanTitle(w.Title) && CleanTitle(w.OriginalTitle) != "" {
+		if out, err = collect(ctx, hc, w, w.OriginalTitle); err != nil {
+			return nil, err
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Sure != out[j].Sure {
+			return out[i].Sure
+		}
+		if out[i].Height != out[j].Height {
+			return out[i].Height > out[j].Height
+		}
+		return out[i].Item.Downloads > out[j].Item.Downloads
+	})
+	if len(out) > MaxCandidates {
+		out = out[:MaxCandidates]
+	}
+	return out, nil
+}
+
+// collect searches archive.org for title and reads the metadata of each hit,
+// judging the items against w.
+func collect(ctx context.Context, hc *http.Client, w Want, title string) ([]Candidate, error) {
+	q := w
+	q.Title = title
+	hits, err := search(ctx, hc, q)
 	if err != nil {
 		return nil, err
 	}
@@ -393,15 +425,6 @@ func Find(ctx context.Context, hc *http.Client, w Want) ([]Candidate, error) {
 		if c, ok := candidate(it, w); ok {
 			out = append(out, c)
 		}
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].Height != out[j].Height {
-			return out[i].Height > out[j].Height
-		}
-		return out[i].Item.Downloads > out[j].Item.Downloads
-	})
-	if len(out) > MaxCandidates {
-		out = out[:MaxCandidates]
 	}
 	return out, nil
 }
