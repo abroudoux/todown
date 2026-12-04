@@ -18,6 +18,9 @@ type Film struct {
 	Year   int
 	IMDbID string // e.g. "tt0133093", empty if not found on the page
 	Poster string // poster image URL (Letterboxd CDN), empty if not found
+
+	Runtime       int    // minutes, 0 if unknown
+	OriginalTitle string // title in the original language, empty if the page has none
 }
 
 func (f Film) String() string {
@@ -33,6 +36,8 @@ var (
 	ogTitleRe   = regexp.MustCompile(`<meta[^>]+property="og:title"[^>]+content="([^"]+)"`)
 	imdbRe      = regexp.MustCompile(`imdb\.com/title/(tt\d+)`)
 	posterRe    = regexp.MustCompile(`"image":"(https://a\.ltrbxd\.com/resized/film-poster/[^"]+)"`)
+	runtimeRe   = regexp.MustCompile(`(\d+)&nbsp;mins`)
+	originalRe  = regexp.MustCompile(`class="originalname"[^>]*>(?:<[^>]+>)*([^<]+)`)
 	titleYearRe = regexp.MustCompile(`^(.*?)\s*\((\d{4})\)$`)
 )
 
@@ -103,6 +108,12 @@ func Parse(page string) (Film, error) {
 	}
 	if po := posterRe.FindStringSubmatch(page); po != nil {
 		film.Poster = po[1]
+	}
+	if rt := runtimeRe.FindStringSubmatch(page); rt != nil {
+		film.Runtime, _ = strconv.Atoi(rt[1])
+	}
+	if or := originalRe.FindStringSubmatch(page); or != nil {
+		film.OriginalTitle = strings.TrimSpace(html.UnescapeString(or[1]))
 	}
 	return film, nil
 }
