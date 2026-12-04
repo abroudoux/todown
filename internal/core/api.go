@@ -13,6 +13,12 @@ type APITorrent struct {
 	Size    string `json:"size"`
 	Seeds   int    `json:"seeds"`
 	Peers   int    `json:"peers"`
+	// Origin is where the version comes from: yts or archive (Internet
+	// Archive, Hash is then ArchivePrefix + the item identifier).
+	Origin string `json:"origin"`
+	Page   string `json:"page,omitempty"` // web page of an archive.org item
+	Note   string `json:"note,omitempty"` // shown with a version to check
+	Sure   bool   `json:"sure,omitempty"` // archive.org item matching title, year and runtime
 }
 
 type APIFilm struct {
@@ -21,7 +27,10 @@ type APIFilm struct {
 	IMDbID   string       `json:"imdb_id"`
 	Cover    string       `json:"cover,omitempty"`
 	Torrents []APITorrent `json:"torrents"`
-	Default  string       `json:"default"` // hash of the version picked by default: the best quality
+	// Default is the hash of the version picked by default: the best YTS
+	// quality, else the sure archive.org item, else "" (a proposed version
+	// is never picked for the user).
+	Default string `json:"default"`
 }
 
 type APIJob struct {
