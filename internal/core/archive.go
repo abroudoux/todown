@@ -76,10 +76,16 @@ func humanSize(n int64) string {
 // wanted, then the end of an opened .torrent (one .mkv per video). Like
 // Start, it ends the global pause.
 func (c *Core) startArchive(film letterboxd.Film, id, outDir string) (APIJob, error) {
+	return c.startArchiveCtx(context.Background(), film, id, outDir)
+}
+
+// startArchiveCtx is startArchive stopped with ctx (a list import that
+// stops).
+func (c *Core) startArchiveCtx(ctx context.Context, film letterboxd.Film, id, outDir string) (APIJob, error) {
 	if outDir == "" {
 		outDir = c.filmsDir()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), archiveStartWait)
+	ctx, cancel := context.WithTimeout(ctx, archiveStartWait)
 	defer cancel()
 	cd, err := archive.Load(ctx, c.HTTP, id, wantOf(film))
 	if err != nil {

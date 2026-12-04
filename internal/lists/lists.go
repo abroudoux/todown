@@ -24,6 +24,13 @@ type Missing struct {
 	URL    string    `json:"url"`  // list link, to import it again
 	Reason string    `json:"reason"`
 	When   time.Time `json:"when"`
+	// Film is the film's Letterboxd link and Dir the list folder: a film
+	// added from « Non téléchargés » goes there.
+	Film string `json:"film,omitempty"`
+	Dir  string `json:"dir,omitempty"`
+	// Archive is the Internet Archive version found by its title only
+	// (core.ArchivePrefix + item identifier), to be checked by the user.
+	Archive string `json:"archive,omitempty"`
 }
 
 // Report is the outcome of an import.

@@ -445,6 +445,13 @@ func (c *Client) RemoveMissing(ctx context.Context, ids ...string) error {
 	return c.do(ctx, "POST", "missing-remove", map[string]any{"ids": ids}, nil)
 }
 
+// AddMissing downloads the film id of « Non téléchargés » (list link + "/"
+// + slug) with the version hash, into its list folder.
+func (c *Client) AddMissing(ctx context.Context, id, hash string) (core.APIJob, error) {
+	var j core.APIJob
+	return j, c.do(ctx, "POST", "missing-add", map[string]string{"id": id, "hash": hash}, &j)
+}
+
 // OpenTorrent starts the analysis of the .torrent at path in the host
 // (a path of this computer: the host runs on it).
 func (c *Client) OpenTorrent(ctx context.Context, path string) (core.APITorrentPreview, error) {
