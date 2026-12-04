@@ -112,7 +112,7 @@ function renderRows() {
 
       const buttons = el("div", "row-buttons");
       if (r.can_toggle) {
-        const b = el("button", "tool small", r.paused ? "▶" : "❚❚");
+        const b = el("button", "tool small", r.paused ? "▶️" : "⏸️");
         b.type = "button";
         b.title = r.toggle_label;
         b.setAttribute("aria-label", r.toggle_label);
@@ -123,7 +123,7 @@ function renderRows() {
         buttons.append(b);
       }
       if (r.can_play) {
-        const b = el("button", "tool small", "▶︎▭");
+        const b = el("button", "tool small", "🎬");
         b.type = "button";
         b.title = "Lire le film";
         b.setAttribute("aria-label", "Lire le film");
@@ -290,7 +290,7 @@ function renderChrome() {
   add.title = v.add_help;
 
   const all = $<HTMLButtonElement>("all");
-  all.textContent = v.all_action === "resume" ? "↻" : "⏸";
+  all.textContent = v.all_action === "resume" ? "▶️" : "⏸️";
   all.title = v.all_help;
   all.setAttribute("aria-label", v.all_label);
   all.disabled = !v.all_enabled;
