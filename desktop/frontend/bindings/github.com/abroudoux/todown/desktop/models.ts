@@ -363,7 +363,7 @@ export interface SettingsView {
     "account_state": string;
 
     /**
-     * « Compte : marie » or « Aucun compte »
+     * « Connecté : marie » or « Aucun compte »
      */
     "account": string;
     "account_user": string;
