@@ -409,6 +409,7 @@ func (c *Core) StartTorrent(hash, outDir, letterboxdLink string) (APIJob, error)
 	if err := c.eng.SetWanted(hash, wanted); err != nil {
 		return APIJob{}, err
 	}
+	j.Wanted = wanted
 	// A torrent that finished its metadata files may be stopped (embedded:
 	// never seeds; Transmission: selection done).
 	if err := c.eng.Start(hash); err != nil {

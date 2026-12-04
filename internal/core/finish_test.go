@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/abroudoux/todown/internal/media"
 	"net/http"
 	"net/url"
 	"os"
@@ -288,5 +289,35 @@ func TestEpisodeRemadeAfterInterruptedRemux(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "*.part.mkv")); len(left) > 0 {
 		t.Fatalf("fichiers partiels restés: %q", left)
+	}
+}
+
+func TestFinishUsesTheChosenVideo(t *testing.T) {
+	isolate(t)
+	c, _, _ := newTest(t, newFakeEngine())
+	(&fakeSubtitles{}).install(t, c)
+	src := filepath.Join(t.TempDir(), "torrent")
+	makeEpisodes(t, src, "film.mp4", "big.mkv")
+	f, err := os.OpenFile(filepath.Join(src, "big.mkv"), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Write(make([]byte, 1<<20)) // the biggest file is not the chosen one
+	f.Close()
+	out := filepath.Join(t.TempDir(), "films")
+
+	got, err := c.Finish(context.Background(), Film{Title: "Film", Year: 1970, Source: src, OutDir: out, Videos: []string{"film.mp4"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(out, filmName("Film", 1970, media.Duration(filepath.Join(src, "film.mp4")))+".mkv")
+	if got != want {
+		t.Fatalf("sortie %q, attendue %q", got, want)
+	}
+	if _, err := os.Stat(got); err != nil {
+		t.Fatal(err)
+	}
+	if mk := mkvsIn(t, out); len(mk) != 1 {
+		t.Fatalf(".mkv dans %s : %q", out, mk)
 	}
 }

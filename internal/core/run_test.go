@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -362,6 +363,23 @@ func TestRunPassesVideosToFinish(t *testing.T) {
 		t.Fatalf("finish appelé avec %+v", got)
 	}
 	if j := job(t, "bbbb"); j.State != jobs.Done || j.Output != "/films/(1982) Fanny och Alexander" {
+		t.Fatalf("job = %+v", j)
+	}
+}
+
+func TestReAddAppliesWanted(t *testing.T) {
+	isolate(t)
+	fe := newFakeEngine()
+	c, _, _ := newTest(t, fe)
+	jobs.Add(jobs.Job{Hash: "cccc", Title: "Film", Year: 1970, Source: "magnet:?xt=urn:btih:cccc", DownloadDir: t.TempDir(), Wanted: []int{2}})
+
+	if _, err := c.step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := fe.wanted["cccc"]; !reflect.DeepEqual(got, []int{2}) {
+		t.Fatalf("fichiers voulus = %v, attendu [2]", got)
+	}
+	if j := job(t, "cccc"); !j.InEngine || j.State != jobs.Pending {
 		t.Fatalf("job = %+v", j)
 	}
 }

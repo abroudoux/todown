@@ -154,6 +154,13 @@ func (c *Core) reconcile(hash string, getErr error) bool {
 		c.fail(j, err)
 		return false
 	}
+	if len(j.Wanted) > 0 {
+		if err := c.eng.SetWanted(hash, j.Wanted); err != nil {
+			_ = c.eng.Remove(hash, true) // do not download the unwanted files
+			c.fail(j, err)
+			return false
+		}
+	}
 	if _, ok, _ := jobs.Claim(hash, following, func(x *jobs.Job) { x.InEngine = true }); !ok {
 		_ = c.eng.Remove(hash, true) // removed while being added
 		return false
