@@ -169,6 +169,13 @@ export interface MissingFilm {
     "id": string;
     "name": string;
     "reason": string;
+
+    /**
+     * CanAdd: found on Internet Archive by its title, to check in the add
+     * sheet opened on Link (the film's Letterboxd link) before adding it.
+     */
+    "can_add": boolean;
+    "link": string;
 }
 
 /**
@@ -452,6 +459,12 @@ export interface Texts {
     "searching": string;
     "adding": string;
     "starting": string;
+
+    /**
+     * CheckAndAdd opens the add sheet on a film of « Non téléchargés »
+     * found on Internet Archive.
+     */
+    "check_and_add": string;
 }
 
 /**
@@ -564,4 +577,11 @@ export interface Version {
     "codec": string;
     "size": string;
     "seeds": string;
+
+    /**
+     * Page is the archive.org page of an Internet Archive version, and Note
+     * what to check before picking it (a version found by its title only).
+     */
+    "page": string;
+    "note": string;
 }

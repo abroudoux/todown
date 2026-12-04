@@ -2,7 +2,7 @@
 // downloaded, status bar. It shows the view the Go service Todown builds
 // (every label, badge and line comes from Go) and calls it; it never reads
 // the clipboard.
-import { Events } from "@wailsio/runtime";
+import { Browser, Events } from "@wailsio/runtime";
 import { Todown, Updates, type ListFilm, type MainView, type Preview, type Row, type TorrentPreview, type UpdateOffer as Offer } from "./bindings/github.com/abroudoux/todown/desktop";
 import { LinkOpen, MenuAdd, MenuDeleteSelection, UpdateOffer, UpdateProgress } from "./bindings/events";
 import { Selection, isContextClick, toggleKey } from "./selection";
@@ -410,9 +410,17 @@ function isTorrentPath(link: string) {
   return /\.torrent$/i.test(link) && !/^https?:/i.test(link);
 }
 
-function openAdd(link = "") {
+// addingMissing is the « Non téléchargés » film the add sheet was opened
+// for (« Vérifier et ajouter »), at its link missingLink: its version goes
+// to its list folder.
+let addingMissing = "";
+let missingLink = "";
+
+function openAdd(link = "", missingId = "") {
   closeMenu();
   if (torrentStarting) return;
+  addingMissing = missingId;
+  missingLink = link;
   dropTorrent();
   preview = null;
   listParent = "";
@@ -446,6 +454,8 @@ function setBusy(button: string, on: boolean, label: string) {
 async function search() {
   const link = $<HTMLInputElement>("link").value;
   if (busy || link.trim() === "") return;
+  // Another link typed in the sheet: a film like any other.
+  if (link.trim() !== missingLink.trim()) addingMissing = "";
   setText("link-error", "");
   $("link-hint").hidden = false;
   setBusy("link-search", true, view?.texts.searching ?? "…");
@@ -502,7 +512,18 @@ function pickVersion(hash: string) {
     .querySelectorAll<HTMLElement>("tbody tr")
     .forEach((tr) => tr.classList.toggle("selected", tr.dataset.hash === hash));
   $<HTMLButtonElement>("film-download").disabled = hash === "";
+  // A version found on Internet Archive by its title: what to check, and
+  // its page.
+  const v = preview?.film?.versions?.find((x) => x.hash === hash);
+  $("film-note-text").textContent = v?.note ?? "";
+  $("film-note-page").hidden = !v?.page;
+  $("film-note").hidden = !v?.note;
 }
+
+$("film-note-page").addEventListener("click", () => {
+  const v = preview?.film?.versions?.find((x) => x.hash === version);
+  if (v?.page) Browser.OpenURL(v.page);
+});
 
 $("versions").addEventListener("keydown", (e) => {
   const rows = [...$("versions").querySelectorAll<HTMLElement>("tbody tr")];
@@ -520,7 +541,9 @@ async function download() {
   setText("film-error", "");
   setBusy("film-download", true, view?.texts.adding ?? "…");
   try {
-    await Todown.Add(preview.link, version);
+    if (addingMissing !== "") await Todown.AddMissing(addingMissing, version);
+    else await Todown.Add(preview.link, version);
+    addingMissing = "";
     closeAdd();
     await refresh();
   } catch (err) {
@@ -646,6 +669,7 @@ let torrentGen = 0;
 async function openTorrent(path: string) {
   closeMenu();
   if (torrentStarting) return;
+  addingMissing = "";
   dropTorrent();
   const gen = torrentGen;
   preview = null;
@@ -885,6 +909,18 @@ function renderMissing() {
         row.dataset.id = f.id;
         row.setAttribute("role", "option");
         row.append(el("div", "", f.name), el("div", "muted small-line", f.reason));
+        if (f.can_add) {
+          // Found on Internet Archive by its title: the add sheet shows the
+          // version to check, and adds it into the list folder.
+          const check = el("button", "link", view!.texts.check_and_add);
+          check.type = "button";
+          check.disabled = busy;
+          check.addEventListener("click", () => {
+            $<HTMLDialogElement>("missing-sheet").close();
+            openAdd(f.link, f.id);
+          });
+          row.append(check);
+        }
         section.append(row);
       }
       return section;

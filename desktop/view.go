@@ -39,6 +39,10 @@ type MissingFilm struct {
 	ID     string `json:"id"` // what RemoveMissing takes
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
+	// CanAdd: found on Internet Archive by its title, to check in the add
+	// sheet opened on Link (the film's Letterboxd link) before adding it.
+	CanAdd bool   `json:"can_add"`
+	Link   string `json:"link"`
 }
 
 // MissingGroup gathers the films of one list.
@@ -109,6 +113,9 @@ type Texts struct {
 	Searching       string `json:"searching"`
 	Adding          string `json:"adding"`
 	Starting        string `json:"starting"`
+	// CheckAndAdd opens the add sheet on a film of « Non téléchargés »
+	// found on Internet Archive.
+	CheckAndAdd string `json:"check_and_add"`
 }
 
 var texts = Texts{
@@ -119,6 +126,7 @@ var texts = Texts{
 	Searching:       "Recherche…",
 	Adding:          "Ajout…",
 	Starting:        "Lancement…",
+	CheckAndAdd:     "Vérifier et ajouter",
 }
 
 // EnginePendingNote is shown while the host still runs the old engine.
@@ -238,7 +246,11 @@ func missingView(m core.APIMissingReport) MissingView {
 			index[f.URL] = i
 			v.Groups = append(v.Groups, MissingGroup{List: f.List, URL: f.URL})
 		}
-		v.Groups[i].Films = append(v.Groups[i].Films, MissingFilm{ID: missingID(f), Name: f.Name, Reason: f.Reason})
+		mf := MissingFilm{ID: missingID(f), Name: f.Name, Reason: f.Reason}
+		if f.Archive != "" && f.Film != "" {
+			mf.CanAdd, mf.Link = true, f.Film
+		}
+		v.Groups[i].Films = append(v.Groups[i].Films, mf)
 	}
 	return v
 }

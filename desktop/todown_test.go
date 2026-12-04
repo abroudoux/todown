@@ -27,6 +27,7 @@ type fakeCore struct {
 	paused    map[string]bool
 	deleted   []string
 	removedM  []string
+	addedM    []string // id|hash (AddMissing)
 	deleteErr []string
 	restarts  int
 	torrents  map[string]core.APITorrentPreview
@@ -175,6 +176,13 @@ func (f *fakeCore) RemoveMissing(_ context.Context, ids ...string) error {
 	return nil
 }
 
+func (f *fakeCore) AddMissing(_ context.Context, id, hash string) (core.APIJob, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.addedM = append(f.addedM, id+"|"+hash)
+	return core.APIJob{Hash: hash, State: "pending"}, nil
+}
+
 func (f *fakeCore) ClearMissing(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -299,6 +307,56 @@ func TestResolveFilmPreselectsDefault(t *testing.T) {
 	f.resolved[link].Film.Default = ""
 	if p, _ = s.Resolve(ctx, link); p.Film.Selected != "c" {
 		t.Fatalf("sans défaut: %q", p.Film.Selected)
+	}
+}
+
+// A sure Internet Archive version is selected; a proposed one never is, and
+// carries its note and page.
+func TestResolveArchiveVersions(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	link := "https://letterboxd.com/film/the-kid/"
+	note := "Trouvé par le titre sur Internet Archive : vérifie que c'est le bon film"
+	f.resolved[link] = core.APIResolved{Kind: "film", Film: &core.APIFilm{
+		Title: "The Kid", Year: 1921, Default: "ia:sure",
+		Torrents: []core.APITorrent{
+			{Hash: "ia:sure", Quality: "480p", Size: "700 MB", Origin: "archive", Page: "https://archive.org/details/sure", Sure: true},
+			{Hash: "ia:maybe", Quality: "720p", Size: "1 GB", Origin: "archive", Page: "https://archive.org/details/maybe", Note: note},
+		},
+	}}
+	s, _ := newTodown(f)
+	p, err := s.Resolve(ctx, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Film.Selected != "ia:sure" || len(p.Film.Versions) != 2 {
+		t.Fatalf("sûr: %+v", p.Film)
+	}
+	v := p.Film.Versions[1]
+	if v.Source != "Internet Archive" || v.Seeds != "" || v.Codec != "" || v.Note != note || v.Page != "https://archive.org/details/maybe" {
+		t.Fatalf("version proposée: %+v", v)
+	}
+	if p.Film.Versions[0].Source != "Internet Archive" || p.Film.Versions[0].Note != "" {
+		t.Fatalf("version sûre: %+v", p.Film.Versions[0])
+	}
+	// Only proposed versions: nothing selected, the user picks one.
+	f.resolved[link] = core.APIResolved{Kind: "film", Film: &core.APIFilm{
+		Title: "The Kid", Year: 1921,
+		Torrents: []core.APITorrent{{Hash: "ia:maybe", Origin: "archive", Note: note}},
+	}}
+	if p, _ = s.Resolve(ctx, link); p.Film.Selected != "" {
+		t.Fatalf("proposée choisie d'avance: %q", p.Film.Selected)
+	}
+	// YTS and proposed versions without default: the last YTS one.
+	f.resolved[link] = core.APIResolved{Kind: "film", Film: &core.APIFilm{
+		Title: "The Kid", Year: 1921,
+		Torrents: []core.APITorrent{
+			{Hash: "y1", Origin: "yts"}, {Hash: "y2", Origin: "yts"},
+			{Hash: "ia:maybe", Origin: "archive", Note: note},
+		},
+	}}
+	if p, _ = s.Resolve(ctx, link); p.Film.Selected != "y2" {
+		t.Fatalf("repli YTS: %q", p.Film.Selected)
 	}
 }
 
@@ -449,6 +507,32 @@ func TestMissingGroupedByList(t *testing.T) {
 	f.missing.Missing = append(f.missing.Missing, lists.Missing{Slug: "a", URL: "u"})
 	if v, _ := s.Status(ctx); v.MissingHelp != "1 film de liste n'a pas pu être téléchargé" {
 		t.Fatalf("singulier: %q", v.MissingHelp)
+	}
+}
+
+// A film found on Internet Archive by its title can be checked and added
+// from « Non téléchargés »: into its list folder, through AddMissing.
+func TestMissingViewArchiveCanAdd(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeCore()
+	f.missing.Missing = []lists.Missing{
+		{Slug: "kid", Name: "The Kid (1921)", List: "L", URL: "u", Reason: "Trouvé sur Internet Archive, à vérifier", Film: "https://letterboxd.com/film/the-kid/", Dir: "/films/L", Archive: "ia:kid"},
+		{Slug: "b", Name: "B (1961)", List: "L", URL: "u", Reason: "pas sur YTS", Film: "https://letterboxd.com/film/b/"},
+	}
+	s, _ := newTodown(f)
+	v, _ := s.Status(ctx)
+	films := v.Missing.Groups[0].Films
+	if !films[0].CanAdd || films[0].Link != "https://letterboxd.com/film/the-kid/" {
+		t.Fatalf("à vérifier: %+v", films[0])
+	}
+	if films[1].CanAdd || films[1].Link != "" {
+		t.Fatalf("sans Internet Archive: %+v", films[1])
+	}
+	if err := s.AddMissing(ctx, films[0].ID, "ia:kid"); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(f.addedM, []string{"u/kid|ia:kid"}) || len(f.added) != 0 {
+		t.Fatalf("ajout: %v %v", f.addedM, f.added)
 	}
 }
 
@@ -609,7 +693,7 @@ func TestTextsFromGo(t *testing.T) {
 	v, _ := func() (MainView, error) { s, _ := newTodown(newFakeCore()); return s.Status(context.Background()) }()
 	x := v.Texts
 	if x.Play != "Lire" || x.Remove != "Retirer…" || x.RemoveSelection != "Retirer la sélection…" || x.RetryList != "Réessayer la liste" ||
-		x.Searching != "Recherche…" || x.Adding == "" || x.Starting == "" {
+		x.Searching != "Recherche…" || x.Adding == "" || x.Starting == "" || x.CheckAndAdd != "Vérifier et ajouter" {
 		t.Fatalf("textes: %+v", x)
 	}
 }

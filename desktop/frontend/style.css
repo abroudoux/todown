@@ -527,6 +527,7 @@ input.wide { width: 100%; }
 .versions tbody tr.selected { background: var(--accent); color: #fff; }
 .versions .strong { font-weight: 500; }
 .versions .num { font-variant-numeric: tabular-nums; }
+.version-note .link { font-size: inherit; }
 
 .sheet-head { padding: 20px 20px 12px; border-bottom: 1px solid var(--separator); }
 .sheet-head p { margin: 0; font-size: 12px; }
@@ -545,6 +546,8 @@ input.wide { width: 100%; }
 .missing-list:focus .missing-row.selected { background: var(--accent); color: #fff; }
 .missing-list:focus .missing-row.selected .muted { color: rgba(255, 255, 255, 0.85); }
 .small-line { font-size: 11px; }
+.missing-row .link { font-size: 12px; margin-top: 2px; }
+.missing-list:focus .missing-row.selected .link { color: #fff; }
 .sheet-foot { margin: 0; padding: 12px 16px; border-top: 1px solid var(--separator); }
 .small-hint { font-size: 11px; }
 .link:disabled { opacity: 0.4; text-decoration: none; cursor: default; }

@@ -24,6 +24,15 @@ export function Add(link: string, hash: string): $CancellablePromise<void> {
 }
 
 /**
+ * AddMissing downloads the film id of « Non téléchargés » (a film found on
+ * Internet Archive, checked by the user) with the version hash, into its
+ * list folder; its line then leaves « Non téléchargés ».
+ */
+export function AddMissing(id: string, hash: string): $CancellablePromise<void> {
+    return $Call.ByID(2926789094, id, hash);
+}
+
+/**
  * CancelTorrent removes the opened torrent (« Annuler », or the sheet
  * closed another way).
  */

@@ -29,6 +29,7 @@ type todownHost interface {
 	PauseAll(ctx context.Context, pause bool) error
 	Delete(ctx context.Context, hashes ...string) (core.DeleteResult, error)
 	RemoveMissing(ctx context.Context, ids ...string) error
+	AddMissing(ctx context.Context, id, hash string) (core.APIJob, error)
 	ClearMissing(ctx context.Context) error
 	// Restart stops the host gracefully and starts it again (engine switch).
 	Restart(ctx context.Context) error
@@ -168,6 +169,10 @@ type Version struct {
 	Codec   string `json:"codec"`
 	Size    string `json:"size"`
 	Seeds   string `json:"seeds"`
+	// Page is the archive.org page of an Internet Archive version, and Note
+	// what to check before picking it (a version found by its title only).
+	Page string `json:"page"`
+	Note string `json:"note"`
 }
 
 // FilmPreview is the film sheet: Selected is the version picked by
@@ -252,14 +257,20 @@ func (s *Todown) Resolve(ctx context.Context, link string) (Preview, error) {
 		if f.Year > 0 {
 			fp.Year = strconv.Itoa(f.Year)
 		}
+		lastYTS := ""
 		for _, t := range f.Torrents {
-			fp.Versions = append(fp.Versions, Version{Hash: t.Hash, Quality: t.Quality, Source: t.Type, Codec: t.Codec, Size: t.Size, Seeds: strconv.Itoa(t.Seeds)})
+			fp.Versions = append(fp.Versions, versionLine(t))
 			if t.Hash == f.Default {
 				fp.Selected = t.Hash
 			}
+			if t.Origin != originArchive {
+				lastYTS = t.Hash
+			}
 		}
-		if fp.Selected == "" && len(f.Torrents) > 0 {
-			fp.Selected = f.Torrents[len(f.Torrents)-1].Hash
+		// Without a default, the last YTS version (the best); a version found
+		// on Internet Archive by its title only is never picked for the user.
+		if fp.Selected == "" {
+			fp.Selected = lastYTS
 		}
 		p.Film = fp
 	case r.List != nil:
@@ -276,6 +287,17 @@ func (s *Todown) Resolve(ctx context.Context, link string) (Preview, error) {
 		}
 	}
 	return p, nil
+}
+
+// originArchive is core.APITorrent.Origin of an Internet Archive version.
+const originArchive = "archive"
+
+// versionLine is a line of the versions table.
+func versionLine(t core.APITorrent) Version {
+	if t.Origin == originArchive {
+		return Version{Hash: t.Hash, Quality: t.Quality, Source: "Internet Archive", Size: t.Size, Page: t.Page, Note: t.Note}
+	}
+	return Version{Hash: t.Hash, Quality: t.Quality, Source: t.Type, Codec: t.Codec, Size: t.Size, Seeds: strconv.Itoa(t.Seeds)}
 }
 
 // httpsOnly keeps a cover link only when it is https (the page loads it).
@@ -533,6 +555,18 @@ func (s *Todown) ClearMissing(ctx context.Context) error {
 		return err
 	}
 	return h.ClearMissing(ctx)
+}
+
+// AddMissing downloads the film id of « Non téléchargés » (a film found on
+// Internet Archive, checked by the user) with the version hash, into its
+// list folder; its line then leaves « Non téléchargés ».
+func (s *Todown) AddMissing(ctx context.Context, id, hash string) error {
+	h, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = h.AddMissing(ctx, id, hash)
+	return err
 }
 
 // RetryList imports the list again, at its last place: the films already
