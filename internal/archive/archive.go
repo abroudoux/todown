@@ -419,3 +419,11 @@ func Load(ctx context.Context, hc *http.Client, id string, w Want) (Candidate, e
 	}
 	return c, nil
 }
+
+// HumanSize writes n bytes like YTS sizes: "1.40 GB", "850.00 MB".
+func HumanSize(n int64) string {
+	if n >= 1<<30 {
+		return fmt.Sprintf("%.2f GB", float64(n)/(1<<30))
+	}
+	return fmt.Sprintf("%.2f MB", float64(n)/(1<<20))
+}

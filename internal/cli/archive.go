@@ -42,13 +42,5 @@ func archiveChoice(cands []archive.Candidate) (hash string, msg string, err erro
 		return "", "", errors.New("trouvé sur Internet Archive, à vérifier dans l'app : " + archive.PageURL(c.Item.ID))
 	}
 	return core.ArchivePrefix + c.Item.ID,
-		fmt.Sprintf("Internet Archive %dp (%s)", c.Height, humanSize(c.Size)), nil
-}
-
-// humanSize writes n bytes like YTS sizes: "1.40 GB", "850.00 MB".
-func humanSize(n int64) string {
-	if n >= 1<<30 {
-		return fmt.Sprintf("%.2f GB", float64(n)/(1<<30))
-	}
-	return fmt.Sprintf("%.2f MB", float64(n)/(1<<20))
+		fmt.Sprintf("Internet Archive %dp (%s)", c.Height, archive.HumanSize(c.Size)), nil
 }

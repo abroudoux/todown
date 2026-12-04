@@ -52,7 +52,7 @@ func (c *Core) archiveVersions(film letterboxd.Film) []APITorrent {
 	vs := make([]APITorrent, 0, len(found))
 	for _, cd := range found {
 		v := APITorrent{
-			Hash: ArchivePrefix + cd.Item.ID, Quality: strconv.Itoa(cd.Height) + "p", Size: humanSize(cd.Size),
+			Hash: ArchivePrefix + cd.Item.ID, Quality: strconv.Itoa(cd.Height) + "p", Size: archive.HumanSize(cd.Size),
 			Origin: "archive", Page: archive.PageURL(cd.Item.ID), Sure: cd.Sure,
 		}
 		if !cd.Sure {
@@ -61,14 +61,6 @@ func (c *Core) archiveVersions(film letterboxd.Film) []APITorrent {
 		vs = append(vs, v)
 	}
 	return vs
-}
-
-// humanSize writes n bytes like YTS sizes: "1.40 GB", "850.00 MB".
-func humanSize(n int64) string {
-	if n >= 1<<30 {
-		return fmt.Sprintf("%.2f GB", float64(n)/(1<<30))
-	}
-	return fmt.Sprintf("%.2f MB", float64(n)/(1<<20))
 }
 
 // startArchive downloads the archive.org item id as film into outDir (""

@@ -284,3 +284,19 @@ func TestFindParsesOddMetadata(t *testing.T) {
 		t.Fatalf("got %+v", c)
 	}
 }
+
+// HumanSize writes sizes like YTS: GB from 1 GiB, MB below.
+func TestHumanSize(t *testing.T) {
+	for n, want := range map[int64]string{
+		850 << 20:         "850.00 MB",
+		1<<30 - 1:         "1024.00 MB",
+		1 << 30:           "1.00 GB",
+		1503238553:        "1.40 GB",
+		0:                 "0.00 MB",
+		5 * (1 << 30) / 2: "2.50 GB",
+	} {
+		if got := HumanSize(n); got != want {
+			t.Errorf("HumanSize(%d) = %q, attendu %q", n, got, want)
+		}
+	}
+}
