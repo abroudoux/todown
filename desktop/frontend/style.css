@@ -587,3 +587,9 @@ summary { color: var(--muted); font-weight: 500; }
 #account-pass { user-select: none; -webkit-user-select: none; }
 #account-pass:disabled { opacity: 0.6; cursor: default; }
 #account-pass-change { font-weight: 400; margin-left: 6px; }
+
+.ico { width: 22px; height: 22px; display: block; }
+.tool .ico { margin: 0 auto; }
+.tool.small .ico { width: 19px; height: 19px; }
+.tool.text { display: inline-flex; align-items: center; gap: 6px; }
+.tool.text .ico { width: 17px; height: 17px; margin: 0; }

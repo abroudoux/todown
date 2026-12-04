@@ -7,6 +7,7 @@ import { Todown, Updates, type ListFilm, type MainView, type Preview, type Row, 
 import { LinkOpen, MenuAdd, MenuDeleteSelection, UpdateOffer, UpdateProgress } from "./bindings/events";
 import { Selection, isContextClick, toggleKey } from "./selection";
 import { guardDrops, textIntoField } from "./nodrop";
+import { fillIcons, setIcon } from "./icons";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -112,7 +113,8 @@ function renderRows() {
 
       const buttons = el("div", "row-buttons");
       if (r.can_toggle) {
-        const b = el("button", "tool small", r.paused ? "▶️" : "⏸️");
+        const b = el("button", "tool small", "");
+        setIcon(b, r.paused ? "play" : "pause");
         b.type = "button";
         b.title = r.toggle_label;
         b.setAttribute("aria-label", r.toggle_label);
@@ -123,7 +125,8 @@ function renderRows() {
         buttons.append(b);
       }
       if (r.can_play) {
-        const b = el("button", "tool small", "🎬");
+        const b = el("button", "tool small", "");
+        setIcon(b, "film");
         b.type = "button";
         b.title = "Lire le film";
         b.setAttribute("aria-label", "Lire le film");
@@ -290,7 +293,7 @@ function renderChrome() {
   add.title = v.add_help;
 
   const all = $<HTMLButtonElement>("all");
-  all.textContent = v.all_action === "resume" ? "▶️" : "⏸️";
+  setIcon(all, v.all_action === "resume" ? "play" : "pause");
   all.title = v.all_help;
   all.setAttribute("aria-label", v.all_label);
   all.disabled = !v.all_enabled;
@@ -820,6 +823,7 @@ function droppedLink(dt: DataTransfer): string {
 }
 
 guardDrops();
+fillIcons();
 
 let dragDepth = 0;
 // usable: a link (or text), not a file.

@@ -62,7 +62,10 @@ function render() {
   $("apikey-clear").textContent = v.clear_api_key_text;
   $("account-form").hidden = !v.can_edit_account;
   $("account-apikey-label").hidden = !v.ask_api_key;
-  $("account-apikey-link").hidden = !v.ask_api_key;
+  // Signed in: no more « Créer un compte » / « Créer une clé API ».
+  const signedIn = v.account_state === "configured" && v.account_user !== "";
+  $("account-signup").hidden = signedIn;
+  $("account-apikey-link").hidden = !v.ask_api_key || signedIn;
   // Saved secrets are never sent back to the page: shown masked, an empty
   // field keeps them.
   const MASK = "••••••••••••";
