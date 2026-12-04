@@ -333,10 +333,10 @@ func TestResolveArchiveVersions(t *testing.T) {
 		t.Fatalf("sûr: %+v", p.Film)
 	}
 	v := p.Film.Versions[1]
-	if v.Source != "Internet Archive" || v.Seeds != "" || v.Codec != "" || v.Note != note || v.Page != "https://archive.org/details/maybe" {
+	if v.Source != "Internet Archive" || v.Seeds != "" || v.Codec != "" || !v.Check || v.Note != note || v.Page != "https://archive.org/details/maybe" {
 		t.Fatalf("version proposée: %+v", v)
 	}
-	if p.Film.Versions[0].Source != "Internet Archive" || p.Film.Versions[0].Note != "" {
+	if p.Film.Versions[0].Source != "Internet Archive" || p.Film.Versions[0].Note != "" || p.Film.Versions[0].Check {
 		t.Fatalf("version sûre: %+v", p.Film.Versions[0])
 	}
 	// Only proposed versions: nothing selected, the user picks one.

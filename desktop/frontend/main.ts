@@ -492,7 +492,9 @@ function showFilm() {
       tr.dataset.hash = v.hash;
       tr.tabIndex = -1;
       const q = el("td", "strong", v.quality);
-      tr.append(q, el("td", "", v.source), el("td", "", v.codec), el("td", "num", v.size), el("td", "num", v.seeds));
+      const src = el("td", "", v.source);
+      if (v.check) src.append(" ", el("span", "muted", "à vérifier"));
+      tr.append(q, src, el("td", "", v.codec), el("td", "num", v.size), el("td", "num", v.seeds));
       tr.addEventListener("click", () => pickVersion(v.hash));
       tr.addEventListener("dblclick", () => {
         pickVersion(v.hash);

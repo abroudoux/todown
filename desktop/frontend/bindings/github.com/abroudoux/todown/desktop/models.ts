@@ -584,4 +584,9 @@ export interface Version {
      */
     "page": string;
     "note": string;
+
+    /**
+     * Check marks a version to verify before picking it (it has a Note).
+     */
+    "check": boolean;
 }

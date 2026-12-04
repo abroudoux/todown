@@ -173,6 +173,8 @@ type Version struct {
 	// what to check before picking it (a version found by its title only).
 	Page string `json:"page"`
 	Note string `json:"note"`
+	// Check marks a version to verify before picking it (it has a Note).
+	Check bool `json:"check"`
 }
 
 // FilmPreview is the film sheet: Selected is the version picked by
@@ -297,7 +299,7 @@ const originArchive = "archive"
 // versionLine is a line of the versions table.
 func versionLine(t core.APITorrent) Version {
 	if t.Origin == originArchive {
-		return Version{Hash: t.Hash, Quality: t.Quality, Source: "Internet Archive", Size: t.Size, Page: archivePage(t.Page), Note: t.Note}
+		return Version{Hash: t.Hash, Quality: t.Quality, Source: "Internet Archive", Size: t.Size, Page: archivePage(t.Page), Note: t.Note, Check: t.Note != ""}
 	}
 	return Version{Hash: t.Hash, Quality: t.Quality, Source: t.Type, Codec: t.Codec, Size: t.Size, Seeds: strconv.Itoa(t.Seeds)}
 }
