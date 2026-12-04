@@ -208,8 +208,8 @@ func TestEpisodesResumeAfterQuota(t *testing.T) {
 	if !errors.As(err, &quota) {
 		t.Fatalf("erreur %v, attendu *opensubtitles.QuotaError", err)
 	}
-	if got := mkvsIn(t, dir); strings.Join(got, "|") != "S01E01.mkv" {
-		t.Fatalf("après le quota: %q, attendu seulement S01E01.mkv", got)
+	if got := mkvsIn(t, dir); strings.Join(got, "|") != "S01E01.mkv|S01E02.mkv" {
+		t.Fatalf("après le quota: %q, attendu S01E01 et S01E02", got)
 	}
 	first := subs.searched(hashes[0])
 
@@ -234,9 +234,9 @@ func TestEpisodeSubtitlesByHashOnly(t *testing.T) {
 	subs := &fakeSubtitles{}
 	subs.install(t, c)
 	src := filepath.Join(t.TempDir(), "Serie")
-	makeEpisodes(t, src, "S01E01.mp4")
+	makeEpisodes(t, src, "S01E01.mp4", "S01E02.mp4")
 
-	if _, err := c.Finish(context.Background(), Film{Title: "Fanny och Alexander", Year: 1982, IMDbID: "tt0083922", Source: src, OutDir: t.TempDir(), Videos: []string{"S01E01.mp4"}}); err != nil {
+	if _, err := c.Finish(context.Background(), Film{Title: "Fanny och Alexander", Year: 1982, IMDbID: "tt0083922", Source: src, OutDir: t.TempDir(), Videos: []string{"S01E01.mp4", "S01E02.mp4"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(subs.queries) == 0 {
@@ -270,8 +270,8 @@ func TestEpisodeRemadeAfterInterruptedRemux(t *testing.T) {
 	c, _, _ := newTest(t, newFakeEngine())
 	(&fakeSubtitles{}).install(t, c)
 	src := filepath.Join(t.TempDir(), "Serie")
-	makeEpisodes(t, src, "S01E01.mp4")
-	f := Film{Title: "Serie", Year: 2001, Source: src, OutDir: t.TempDir(), Videos: []string{"S01E01.mp4"}}
+	makeEpisodes(t, src, "S01E01.mp4", "S01E02.mp4")
+	f := Film{Title: "Serie", Year: 2001, Source: src, OutDir: t.TempDir(), Videos: []string{"S01E01.mp4", "S01E02.mp4"}}
 	dir := filepath.Join(f.OutDir, "(2001) Serie")
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "S01E01.mkv.part.mkv"), []byte("tronqué"), 0o644)
@@ -281,8 +281,8 @@ func TestEpisodeRemadeAfterInterruptedRemux(t *testing.T) {
 	if _, err := c.Finish(context.Background(), f); err != nil {
 		t.Fatal(err)
 	}
-	if got := mkvsIn(t, dir); strings.Join(got, "|") != "S01E01.mkv" {
-		t.Fatalf(".mkv %q, attendu seulement S01E01.mkv", got)
+	if got := mkvsIn(t, dir); strings.Join(got, "|") != "S01E01.mkv|S01E02.mkv" {
+		t.Fatalf(".mkv %q, attendu S01E01 et S01E02", got)
 	}
 	if st, err := os.Stat(filepath.Join(dir, "S01E01.mkv")); err != nil || st.Size() < 1000 {
 		t.Fatalf("S01E01.mkv non refait: %v", err)
