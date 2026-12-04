@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/huh"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/abroudoux/todown/internal/archive"
 	"github.com/abroudoux/todown/internal/client"
 	"github.com/abroudoux/todown/internal/config"
 	"github.com/abroudoux/todown/internal/core"
@@ -175,31 +176,45 @@ func download(ctx context.Context, hc *http.Client, api *yts.Client, link string
 	}
 	fmt.Println()
 
+	hash := ""
 	movie, err := api.Find(film.Title, film.Year, film.IMDbID)
-	if err != nil {
-		return err
-	}
-
-	var t *yts.Torrent
-	if o.quality != "" {
-		t, err = yts.Pick(movie.Torrents, o.quality)
-	} else {
-		t, err = choose(movie)
-	}
-	if err != nil {
-		return err
-	}
-
-	fmt.Printf("%s %s %s (%s, %d seeds)\n", okStyle.Render("✓"), t.Quality, t.Type, t.Size, t.Seeds)
-
-	if o.noStart {
-		if path, err := api.Download(movie, t, o.outDir); err == nil {
-			fmt.Printf("  %s\n", path)
-		} else {
-			fmt.Printf("  %s %v\n", warnStyle.Render("!"), err)
+	if errors.Is(err, yts.ErrNotFound) {
+		// YTS has nothing: Internet Archive (-q does not apply there).
+		ia, msg, aerr := archiveFind(ctx, hc, film)
+		if aerr != nil {
+			return aerr
 		}
-		fmt.Printf("  %s\n", dimStyle.Render(yts.Magnet(movie, t)))
-		return nil
+		fmt.Println(okStyle.Render(msg[:len("✓")]) + msg[len("✓"):])
+		hash = ia
+		if o.noStart {
+			fmt.Printf("  %s\n", dimStyle.Render(archive.TorrentURL(ia[len(core.ArchivePrefix):])))
+			return nil
+		}
+	} else if err != nil {
+		return err
+	} else {
+		var t *yts.Torrent
+		if o.quality != "" {
+			t, err = yts.Pick(movie.Torrents, o.quality)
+		} else {
+			t, err = choose(movie)
+		}
+		if err != nil {
+			return err
+		}
+
+		fmt.Printf("%s %s %s (%s, %d seeds)\n", okStyle.Render("✓"), t.Quality, t.Type, t.Size, t.Seeds)
+
+		if o.noStart {
+			if path, err := api.Download(movie, t, o.outDir); err == nil {
+				fmt.Printf("  %s\n", path)
+			} else {
+				fmt.Printf("  %s %v\n", warnStyle.Render("!"), err)
+			}
+			fmt.Printf("  %s\n", dimStyle.Render(yts.Magnet(movie, t)))
+			return nil
+		}
+		hash = t.Hash
 	}
 
 	if err := ensureEngine(); err != nil {
@@ -209,7 +224,7 @@ func download(ctx context.Context, hc *http.Client, api *yts.Client, link string
 	if err != nil {
 		return err
 	}
-	j, err := cl.Add(ctx, link, t.Hash, client.AddOptions{OutDir: o.outDir, UploadKBps: &o.upload})
+	j, err := cl.Add(ctx, link, hash, client.AddOptions{OutDir: o.outDir, UploadKBps: &o.upload})
 	if err != nil {
 		return err
 	}
