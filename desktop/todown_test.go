@@ -358,6 +358,28 @@ func TestResolveArchiveVersions(t *testing.T) {
 	if p, _ = s.Resolve(ctx, link); p.Film.Selected != "y2" {
 		t.Fatalf("repli YTS: %q", p.Film.Selected)
 	}
+	// A default pointing at a proposed version is not followed.
+	f.resolved[link] = core.APIResolved{Kind: "film", Film: &core.APIFilm{
+		Title: "The Kid", Year: 1921, Default: "ia:maybe",
+		Torrents: []core.APITorrent{{Hash: "ia:maybe", Origin: "archive", Note: note}},
+	}}
+	if p, _ = s.Resolve(ctx, link); p.Film.Selected != "" {
+		t.Fatalf("défaut proposé choisi: %q", p.Film.Selected)
+	}
+	// The page link is kept only when it is an https archive.org page.
+	f.resolved[link] = core.APIResolved{Kind: "film", Film: &core.APIFilm{
+		Title: "The Kid", Year: 1921,
+		Torrents: []core.APITorrent{
+			{Hash: "ia:a", Origin: "archive", Page: "https://archive.org/details/a"},
+			{Hash: "ia:b", Origin: "archive", Page: "http://archive.org/details/b"},
+			{Hash: "ia:c", Origin: "archive", Page: "https://evil.example/details/c"},
+			{Hash: "ia:d", Origin: "archive", Page: "https://archive.org.evil.example/d"},
+		},
+	}}
+	p, _ = s.Resolve(ctx, link)
+	if got := []string{p.Film.Versions[0].Page, p.Film.Versions[1].Page, p.Film.Versions[2].Page, p.Film.Versions[3].Page}; !reflect.DeepEqual(got, []string{"https://archive.org/details/a", "", "", ""}) {
+		t.Fatalf("pages: %q", got)
+	}
 }
 
 func TestResolveList(t *testing.T) {

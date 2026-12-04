@@ -260,7 +260,9 @@ func (s *Todown) Resolve(ctx context.Context, link string) (Preview, error) {
 		lastYTS := ""
 		for _, t := range f.Torrents {
 			fp.Versions = append(fp.Versions, versionLine(t))
-			if t.Hash == f.Default {
+			// A version found on Internet Archive by its title only is never
+			// picked for the user, even as the host's default.
+			if t.Hash == f.Default && !(t.Origin == originArchive && !t.Sure) {
 				fp.Selected = t.Hash
 			}
 			if t.Origin != originArchive {
@@ -295,9 +297,19 @@ const originArchive = "archive"
 // versionLine is a line of the versions table.
 func versionLine(t core.APITorrent) Version {
 	if t.Origin == originArchive {
-		return Version{Hash: t.Hash, Quality: t.Quality, Source: "Internet Archive", Size: t.Size, Page: t.Page, Note: t.Note}
+		return Version{Hash: t.Hash, Quality: t.Quality, Source: "Internet Archive", Size: t.Size, Page: archivePage(t.Page), Note: t.Note}
 	}
 	return Version{Hash: t.Hash, Quality: t.Quality, Source: t.Type, Codec: t.Codec, Size: t.Size, Seeds: strconv.Itoa(t.Seeds)}
+}
+
+// archivePage keeps the page of an Internet Archive version only when it is
+// an https archive.org page (the window opens it in the browser).
+func archivePage(link string) string {
+	link = httpsOnly(link)
+	if u, err := url.Parse(link); err != nil || !strings.EqualFold(u.Hostname(), "archive.org") {
+		return ""
+	}
+	return link
 }
 
 // httpsOnly keeps a cover link only when it is https (the page loads it).

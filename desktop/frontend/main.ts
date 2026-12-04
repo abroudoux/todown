@@ -512,12 +512,13 @@ function pickVersion(hash: string) {
     .querySelectorAll<HTMLElement>("tbody tr")
     .forEach((tr) => tr.classList.toggle("selected", tr.dataset.hash === hash));
   $<HTMLButtonElement>("film-download").disabled = hash === "";
-  // A version found on Internet Archive by its title: what to check, and
-  // its page.
+  // An Internet Archive version: its page, and for one found by its title
+  // only, what to check.
   const v = preview?.film?.versions?.find((x) => x.hash === hash);
   $("film-note-text").textContent = v?.note ?? "";
+  $("film-note-text").hidden = !v?.note;
   $("film-note-page").hidden = !v?.page;
-  $("film-note").hidden = !v?.note;
+  $("film-note").hidden = !v?.note && !v?.page;
 }
 
 $("film-note-page").addEventListener("click", () => {
@@ -942,10 +943,12 @@ function paintMissing() {
 }
 
 $("missing-list").addEventListener("mousedown", (e) => {
-  if (e.button !== 0) return;
+  // A button (« Vérifier et ajouter », « Réessayer la liste ») leaves the
+  // selection as it is.
+  if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
   const r = (e.target as HTMLElement).closest<HTMLElement>(".missing-row");
   if (r) missingSel.click(r.dataset.id!, e);
-  else if (!(e.target as HTMLElement).closest("button")) missingSel.clear();
+  else missingSel.clear();
 });
 $("missing-list").addEventListener("keydown", (e) => {
   if (missingSel.key(e)) {
@@ -967,8 +970,11 @@ $("missing").addEventListener("click", () => {
 $("missing-clear").addEventListener("click", () => act(() => Todown.ClearMissing()));
 $("missing-ok").addEventListener("click", () => $<HTMLDialogElement>("missing-sheet").close());
 // Return is OK, the default button (as on macOS).
+// Return on another focused button presses that button.
 $("missing-sheet").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
+  const b = (e.target as HTMLElement).closest("button");
+  if (b && b.id !== "missing-ok") return;
   e.preventDefault();
   $<HTMLDialogElement>("missing-sheet").close();
 });
