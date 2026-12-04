@@ -30,17 +30,27 @@ func archiveFind(ctx context.Context, hc *http.Client, film letterboxd.Film) (st
 	return archiveChoice(cands)
 }
 
-// archiveChoice takes the first candidate when it is sure. A film only
+// archiveChoice takes the first sure candidate. A film only
 // proposed is left to the user (the app shows it); no candidate means the
 // film is nowhere.
 func archiveChoice(cands []archive.Candidate) (hash string, msg string, err error) {
 	if len(cands) == 0 {
 		return "", "", yts.ErrNotFound
 	}
-	c := cands[0]
-	if !c.Sure {
-		return "", "", errors.New("trouvé sur Internet Archive, à vérifier dans l'app : " + archive.PageURL(c.Item.ID))
+	for _, c := range cands {
+		if c.Sure {
+			return core.ArchivePrefix + c.Item.ID,
+				fmt.Sprintf("Internet Archive %dp (%s)", c.Height, archive.HumanSize(c.Size)), nil
+		}
 	}
-	return core.ArchivePrefix + c.Item.ID,
-		fmt.Sprintf("Internet Archive %dp (%s)", c.Height, archive.HumanSize(c.Size)), nil
+	return "", "", errors.New("trouvé sur Internet Archive, à vérifier dans l'app : " + archive.PageURL(cands[0].Item.ID))
+}
+
+// needsArchive tells whether YTS has nothing to download for the film: not
+// found, or found without any torrent.
+func needsArchive(movie *yts.Movie, err error) bool {
+	if errors.Is(err, yts.ErrNotFound) {
+		return true
+	}
+	return err == nil && len(movie.Torrents) == 0
 }

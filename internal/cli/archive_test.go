@@ -21,6 +21,11 @@ func TestArchiveChoice(t *testing.T) {
 		t.Fatalf("sûr: %q %q %v", hash, msg, err)
 	}
 
+	hash, _, err = archiveChoice([]archive.Candidate{maybe, sure})
+	if err != nil || hash != "ia:film-a" {
+		t.Fatalf("sûr en second: %q %v", hash, err)
+	}
+
 	_, _, err = archiveChoice([]archive.Candidate{maybe})
 	want := "trouvé sur Internet Archive, à vérifier dans l'app : " + archive.PageURL("film-b")
 	if err == nil || err.Error() != want {
@@ -49,5 +54,20 @@ func TestArchiveFindFailureIsFrench(t *testing.T) {
 	want := yts.ErrNotFound.Error() + " (recherche Internet Archive impossible)"
 	if err.Error() != want {
 		t.Fatalf("err = %q, want %q", err, want)
+	}
+}
+
+func TestNeedsArchive(t *testing.T) {
+	if !needsArchive(nil, yts.ErrNotFound) {
+		t.Error("introuvable sur YTS")
+	}
+	if !needsArchive(&yts.Movie{}, nil) {
+		t.Error("film sans torrent")
+	}
+	if needsArchive(&yts.Movie{Torrents: []yts.Torrent{{}}}, nil) {
+		t.Error("film avec torrent")
+	}
+	if needsArchive(nil, errors.New("réseau")) {
+		t.Error("autre erreur")
 	}
 }

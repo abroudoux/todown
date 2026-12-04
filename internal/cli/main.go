@@ -179,7 +179,7 @@ func download(ctx context.Context, hc *http.Client, api *yts.Client, link string
 
 	hash := ""
 	movie, err := api.Find(film.Title, film.Year, film.IMDbID)
-	if errors.Is(err, yts.ErrNotFound) {
+	if needsArchive(movie, err) {
 		// YTS has nothing: Internet Archive (-q does not apply there).
 		ia, msg, aerr := archiveFind(ctx, hc, film)
 		if aerr != nil {
