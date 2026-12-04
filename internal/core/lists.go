@@ -170,11 +170,11 @@ func (c *Core) lookupFilm(ctx context.Context, api *yts.Client, it letterboxd.Li
 // downloaded like the others, the best item found by its title only goes to
 // « Non téléchargés » to be checked. Nothing found: the film is missing for
 // reason.
-func (c *Core) lookupArchive(ctx context.Context, l found, film letterboxd.Film, reason string) found {
-	ctx, cancel := context.WithTimeout(ctx, archiveBudget)
+func (c *Core) lookupArchive(parent context.Context, l found, film letterboxd.Film, reason string) found {
+	ctx, cancel := context.WithTimeout(parent, archiveBudget)
 	defer cancel()
 	cds, err := archive.Find(ctx, c.HTTP, wantOf(film))
-	if err != nil {
+	if err != nil && parent.Err() == nil { // not when the import stops
 		c.logf("%s: recherche sur archive.org : %v", l.name, err)
 	}
 	for _, cd := range cds {
@@ -304,11 +304,19 @@ func (c *Core) ImportList(ctx context.Context, link, parent string, skip []strin
 		}
 		var err error
 		if id, ok := strings.CutPrefix(cand.archive, ArchivePrefix); ok {
-			_, err = c.startArchive(cand.film, id, r.Dir)
+			var j APIJob
+			if j, err = c.startArchiveCtx(ctx, cand.film, id, r.Dir); err == nil {
+				// What the torrent's videos really take: archive.org may
+				// give no sizes.
+				size = jobOf(j.Hash).Size
+			}
 		} else {
 			_, err = c.Start(api, &cand.film, cand.movie, cand.t, r.Dir)
 		}
 		if err != nil {
+			if ctx.Err() != nil {
+				return r, interrupted(ctx.Err())
+			}
 			miss(cand.item, cand.name, firstLine(err), "")
 			continue
 		}

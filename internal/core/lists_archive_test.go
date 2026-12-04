@@ -2,11 +2,14 @@ package core
 
 import (
 	"context"
+	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/abroudoux/todown/internal/lists"
+	"github.com/abroudoux/todown/internal/paths"
 )
 
 const muetsList = "https://letterboxd.com/u/list/muets/"
@@ -128,5 +131,42 @@ func TestAddMissingStartsInListDirAndForgets(t *testing.T) {
 	}
 	if s, _ := lists.Load(); len(s.Missing) != 0 {
 		t.Fatalf("non téléchargés = %+v", s.Missing)
+	}
+}
+
+// The room taken by a sure archive film is that of its torrent's videos,
+// even when archive.org gives no sizes: the films after it are checked
+// against what is really left.
+func TestImportListCountsArchiveRealSize(t *testing.T) {
+	isolate(t)
+	eng := newFakeEngine()
+	c, _, _ := newTest(t, eng)
+	w, parent, _ := archiveList(t, c)
+	const x, y = 2048 * mb, 1024 * mb
+	w.set("letterboxd.com/u/list/muets/", `<meta property="og:title" content="Muets">
+<div data-target-link="/film/nosferatu/" data-item-name="Nosferatu (1922)"></div>
+<div data-target-link="/film/faces/" data-item-name="Faces (1968)"></div>`)
+	w.set("letterboxd.com/film/faces/", filmPage)
+	setItem(t, w, nosfID, "Nosferatu", []iaFile{{Name: "film.mp4", Source: "original", Height: "720", Length: "5640"}}) // no size
+	iaTorrent(t, w, nosfID, []tfile{{[]string{"film.mp4"}, x}, {[]string{nosfID + "_meta.xml"}, 2048}})
+	inner := c.HTTP.Transport
+	c.HTTP.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "list_movies.json") && r.URL.Query().Get("query_term") == "Faces" {
+			return reply(200, `{"status":"ok","data":{"movies":[{"title":"Faces","year":1968,"torrents":[{"hash":"3333333333333333333333333333333333333333","quality":"1080p","size_bytes":`+strconv.FormatInt(y, 10)+`}]}]}}`), nil
+		}
+		return inner.RoundTrip(r)
+	})
+	// Room for Nosferatu (2x) and for Faces only if Nosferatu counted nothing.
+	c.minFree = paths.FreeBytes(parent) - 2*x - y/2
+
+	r, err := c.ImportList(context.Background(), muetsList, parent, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Started != 1 || r.Missing != 1 {
+		t.Fatalf("rapport = %+v", r)
+	}
+	if m := onlyMissing(t); m.Slug != "faces" || !strings.Contains(m.Reason, "pas assez de place") {
+		t.Fatalf("non téléchargé = %+v", m)
 	}
 }
