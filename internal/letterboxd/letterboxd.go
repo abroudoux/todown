@@ -36,8 +36,8 @@ var (
 	ogTitleRe   = regexp.MustCompile(`<meta[^>]+property="og:title"[^>]+content="([^"]+)"`)
 	imdbRe      = regexp.MustCompile(`imdb\.com/title/(tt\d+)`)
 	posterRe    = regexp.MustCompile(`"image":"(https://a\.ltrbxd\.com/resized/film-poster/[^"]+)"`)
-	runtimeRe   = regexp.MustCompile(`(\d+)&nbsp;mins`)
-	originalRe  = regexp.MustCompile(`class="originalname"[^>]*>(?:<[^>]+>)*([^<]+)`)
+	runtimeRe   = regexp.MustCompile(`text-footer">\s*(\d+)&nbsp;mins`)
+	originalRe  = regexp.MustCompile(`class="originalname[^"]*"[^>]*>(?:\s*<[^>]+>)*\s*([^<]+)`)
 	titleYearRe = regexp.MustCompile(`^(.*?)\s*\((\d{4})\)$`)
 )
 
@@ -112,8 +112,8 @@ func Parse(page string) (Film, error) {
 	if rt := runtimeRe.FindStringSubmatch(page); rt != nil {
 		film.Runtime, _ = strconv.Atoi(rt[1])
 	}
-	if or := originalRe.FindStringSubmatch(page); or != nil {
-		film.OriginalTitle = strings.TrimSpace(html.UnescapeString(or[1]))
+	if orig := originalRe.FindStringSubmatch(page); orig != nil {
+		film.OriginalTitle = strings.TrimSpace(html.UnescapeString(orig[1]))
 	}
 	return film, nil
 }
